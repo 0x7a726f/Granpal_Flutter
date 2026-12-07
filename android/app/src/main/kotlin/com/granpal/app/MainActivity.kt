@@ -1,4 +1,4 @@
-package gr.ntua.hci.granpal
+package com.granpal.app
 
 import io.flutter.embedding.android.FlutterActivity
 

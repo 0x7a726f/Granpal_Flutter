@@ -1,6 +1,6 @@
 # GranPal — Phase 3 Flutter Functional Demo
 
-**Course:** Human–Computer Interaction (Αλληλεπίδραση Ανθρώπου – Υπολογιστή), NTUA 2026–2027  
+**Course:** Human–Computer Interaction (Αλληλεπίδραση Ανθρώπου – Υπολογιστή), 2026–2027  
 **Phase 2 Figma Prototype:** [Phase 2 — Figma Prototype](https://www.figma.com/design/rMTbU1M8Y4RTpKEpXJpm9P/Phase-2---Figma-Prototype)
 
 ---

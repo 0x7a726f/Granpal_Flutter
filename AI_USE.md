@@ -1,6 +1,6 @@
 # AI Usage Declaration (`AI_USE.md`)
 
-**Project:** GranPal — NTUA Human–Computer Interaction (2026–2027), Phase 3 (Flutter Functional Demo)  
+**Project:** GranPal — Human–Computer Interaction (2026–2027), Phase 3 (Flutter Functional Demo)  
 **Workflow Policy:** Controlled **AI-Assisted Coding (Bottom-Up)** only — no top-to-bottom autonomous app generation, no web-chatbot copy-pasting, and no app builders.
 
 ---
