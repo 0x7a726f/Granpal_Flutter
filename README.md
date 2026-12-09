@@ -31,9 +31,29 @@ lib/
 ├── screens/
 │   ├── shared/            # S0 Role selection
 │   ├── elder/             # E1–E5a Elderly user screens
-│   └── caregiver/         # C1–C10 Caregiver / Family screens
+│   ├── caregiver/         # C1–C10 Caregiver / Family screens
+│   └── dev/               # Temporary design gallery (app home until S0 exists)
 └── main.dart
+assets/
+└── fonts/inter/           # Inter 4.1 Regular / Semi Bold / Bold + OFL licence
 ```
+
+### Design system (Figma `01 · Tokens`)
+
+Import everything with `import 'package:granpal/theme/theme.dart';`.
+
+| File | What it holds |
+|------|---------------|
+| `granpal_palette.dart` | Raw Palette B colours (warm, green, peach, coral, amber, red ramps) |
+| `granpal_colors.dart` | Semantic colour roles, named as in Figma (`bg/screen` → `GranPalColors.bgScreen`) |
+| `granpal_text_styles.dart` | The 10 Figma text styles (Inter, sizes, line heights, letter spacing) |
+| `granpal_dimensions.dart` | Spacing, corner radii, stroke widths, fixed sizes (56/72 dp buttons, 48 dp icon buttons…) |
+| `granpal_shadows.dart` | `GranPal/Elevation/2` shadow |
+| `granpal_button_styles.dart` | Action Button styles (Primary, Secondary, Tertiary, Emergency × Standard, Large) |
+| `granpal_theme.dart` | `GranPalTheme.light()`: the Material 3 theme built from the tokens, used by the whole app |
+| `font_licenses.dart` | Adds the Inter licence to the app's licence page |
+
+Use the semantic roles and text styles in widgets, never raw hex values.
 
 ---
 

@@ -18,3 +18,19 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+
+  assets:
+    # Inter licence, shown in the app's licence page (see lib/theme/font_licenses.dart).
+    - assets/fonts/inter/OFL.txt
+
+  fonts:
+    # Inter 4.1 (rsms/inter, SIL Open Font License 1.1), bundled so the app
+    # shows the Figma typeface offline. Only the three weights Figma uses.
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/inter/Inter-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/inter/Inter-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/inter/Inter-Bold.ttf
+          weight: 700
