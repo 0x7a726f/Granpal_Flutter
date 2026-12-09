@@ -1,3 +1,4 @@
+import '../models/medication_day.dart';
 import '../models/models.dart';
 
 /// Static demo copy, durations, and sample inputs matching the Phase 2 Figma
@@ -110,9 +111,12 @@ class GranPalSeedBundle {
 abstract final class GranPalSeedData {
   static GranPalSeedBundle build({DateTime? referenceTime}) {
     final now = referenceTime ?? DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final yesterday = today.subtract(const Duration(days: 1));
+    final today = _calendarDay(now);
+    final yesterday = _calendarDay(today, offset: -1);
     final earlierMonday = _mostRecentMondayBefore(yesterday);
+    final morningConfirmation = _atTime(today, 8, 4);
+    final morningWasConfirmed = !morningConfirmation.isAfter(now);
+    final prototypeFallTime = _atTime(today, 12, 31);
 
     final syntagmaLocation = LocationSnapshot(
       label: 'Near Syntagma, Athens',
@@ -182,10 +186,12 @@ abstract final class GranPalSeedData {
         scheduledHour: 8,
         scheduledMinute: 0,
         frequency: MedicationFrequency.daily,
-        todayStatus: MedicationStatus.confirmed,
-        todayConfirmedAt: DateTime(today.year, today.month, today.day, 8, 4),
+        todayStatus: morningWasConfirmed
+            ? MedicationStatus.confirmed
+            : unconfirmedDoseStatus(now, 8, 0),
+        todayConfirmedAt: morningWasConfirmed ? morningConfirmation : null,
       ),
-      const Medication(
+      Medication(
         id: 'med_vitamin_d',
         elderId: 'grandpa',
         name: 'Vitamin D',
@@ -193,9 +199,9 @@ abstract final class GranPalSeedData {
         scheduledHour: 14,
         scheduledMinute: 0,
         frequency: MedicationFrequency.daily,
-        todayStatus: MedicationStatus.pending,
+        todayStatus: unconfirmedDoseStatus(now, 14, 0),
       ),
-      const Medication(
+      Medication(
         id: 'med_evening',
         elderId: 'grandpa',
         name: 'Evening medication',
@@ -203,7 +209,7 @@ abstract final class GranPalSeedData {
         scheduledHour: 20,
         scheduledMinute: 0,
         frequency: MedicationFrequency.daily,
-        todayStatus: MedicationStatus.upcoming,
+        todayStatus: unconfirmedDoseStatus(now, 20, 0),
       ),
     ];
 
@@ -216,14 +222,15 @@ abstract final class GranPalSeedData {
 
     final doseConfirmations = <DoseConfirmation>[
       // Today's confirmed morning dose
-      DoseConfirmation(
-        id: 'conf_morning_d0',
-        medicationId: 'med_morning',
-        elderId: 'grandpa',
-        scheduledHour: 8,
-        scheduledMinute: 0,
-        recordedAt: DateTime(today.year, today.month, today.day, 8, 4),
-      ),
+      if (morningWasConfirmed)
+        DoseConfirmation(
+          id: 'conf_morning_d0',
+          medicationId: 'med_morning',
+          elderId: 'grandpa',
+          scheduledHour: 8,
+          scheduledMinute: 0,
+          recordedAt: morningConfirmation,
+        ),
       // Past 6 days of Morning medication (on time -> no F14 suggestion)
       for (var dayOffset = 1; dayOffset <= 6; dayOffset++)
         DoseConfirmation(
@@ -233,7 +240,7 @@ abstract final class GranPalSeedData {
           scheduledHour: 8,
           scheduledMinute: 0,
           recordedAt: _atTime(
-            today.subtract(Duration(days: dayOffset)),
+            _calendarDay(today, offset: -dayOffset),
             8,
             morningMinutes[dayOffset - 1],
           ),
@@ -247,7 +254,7 @@ abstract final class GranPalSeedData {
           scheduledHour: 14,
           scheduledMinute: 0,
           recordedAt: _atTime(
-            today.subtract(Duration(days: dayOffset)),
+            _calendarDay(today, offset: -dayOffset),
             14,
             vitaminDMinutes[dayOffset - 1],
           ),
@@ -271,7 +278,7 @@ abstract final class GranPalSeedData {
           scheduledHour: 20,
           scheduledMinute: 0,
           recordedAt: _atTime(
-            today.subtract(Duration(days: dayOffset)),
+            _calendarDay(today, offset: -dayOffset),
             20,
             eveningMinutes[dayOffset - 2],
           ),
@@ -288,7 +295,7 @@ abstract final class GranPalSeedData {
         title: 'Grandpa needs help',
         subtitle: 'No answer to the safety check',
         detailText: 'No answer to the safety check within 20 seconds.',
-        timestamp: _atTime(today, 12, 31),
+        timestamp: prototypeFallTime.isAfter(now) ? now : prototypeFallTime,
         location: syntagmaLocation,
         isActive: false,
         deliveries: const [
@@ -356,15 +363,20 @@ abstract final class GranPalSeedData {
     );
   }
 
-  static DateTime _atTime(DateTime day, int hour, int minute) =>
-      DateTime(day.year, day.month, day.day, hour, minute);
+  static DateTime _calendarDay(DateTime date, {int offset = 0}) => date.isUtc
+      ? DateTime.utc(date.year, date.month, date.day + offset)
+      : DateTime(date.year, date.month, date.day + offset);
+
+  static DateTime _atTime(DateTime day, int hour, int minute) => day.isUtc
+      ? DateTime.utc(day.year, day.month, day.day, hour, minute)
+      : DateTime(day.year, day.month, day.day, hour, minute);
 
   /// Returns the most recent Monday strictly before [beforeDay], so the
   /// seeded "MONDAY" alert always groups cleanly after "TODAY" and "YESTERDAY".
   static DateTime _mostRecentMondayBefore(DateTime beforeDay) {
-    var candidate = beforeDay.subtract(const Duration(days: 1));
+    var candidate = _calendarDay(beforeDay, offset: -1);
     while (candidate.weekday != DateTime.monday) {
-      candidate = candidate.subtract(const Duration(days: 1));
+      candidate = _calendarDay(candidate, offset: -1);
     }
     return candidate;
   }

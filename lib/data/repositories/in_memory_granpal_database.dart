@@ -1,9 +1,9 @@
+import '../models/medication_day.dart';
 import '../models/models.dart';
 import '../seed/granpal_seed_data.dart';
 import 'granpal_database.dart';
 
-/// In-memory implementation of [GranPalDatabase] used in Stage 4, unit tests,
-/// widget previews, and as the Flutter Web fallback (Decision D1 / T4.2 / T5.1).
+/// In-memory implementation for tests, previews, and Flutter Web.
 class InMemoryGranPalDatabase implements GranPalDatabase {
   final Map<String, Person> _people = {};
   final Map<String, Caregiver> _caregivers = {};
@@ -11,24 +11,33 @@ class InMemoryGranPalDatabase implements GranPalDatabase {
   final List<DoseConfirmation> _doseConfirmations = [];
   final Map<String, AlertEvent> _alerts = {};
   AppSettings _settings = const AppSettings();
-  bool _initialized = false;
+  int? _lastMedicationDay;
 
   @override
   Future<void> initialize({DateTime? referenceTime}) async {
-    if (_initialized) return;
-    _applySeed(GranPalSeedData.build(referenceTime: referenceTime));
-    _initialized = true;
+    final now = referenceTime ?? DateTime.now();
+    final today = medicationDayKey(now);
+    final lastDay = _lastMedicationDay;
+    if (lastDay == null) {
+      _applySeed(GranPalSeedData.build(referenceTime: now));
+    } else if (today > lastDay) {
+      _medications.updateAll((_, item) => rollMedicationToDay(item, now));
+    } else {
+      return;
+    }
+    _lastMedicationDay = today;
   }
 
   @override
   Future<void> resetToSeedData({DateTime? referenceTime}) async {
+    final now = referenceTime ?? DateTime.now();
     _people.clear();
     _caregivers.clear();
     _medications.clear();
     _doseConfirmations.clear();
     _alerts.clear();
-    _applySeed(GranPalSeedData.build(referenceTime: referenceTime));
-    _initialized = true;
+    _applySeed(GranPalSeedData.build(referenceTime: now));
+    _lastMedicationDay = medicationDayKey(now);
   }
 
   void _applySeed(GranPalSeedBundle bundle) {
@@ -103,9 +112,15 @@ class InMemoryGranPalDatabase implements GranPalDatabase {
   }
 
   @override
-  Future<void> insertDoseConfirmation(DoseConfirmation confirmation) async {
+  Future<void> insertDoseConfirmation(
+    DoseConfirmation confirmation, {
+    Medication? updatedMedication,
+  }) async {
     final exists = _doseConfirmations.any((c) => c.id == confirmation.id);
     if (!exists) {
+      if (updatedMedication != null) {
+        _medications[updatedMedication.id] = updatedMedication;
+      }
       _doseConfirmations.add(confirmation);
     }
   }

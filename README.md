@@ -3,6 +3,14 @@
 **Course:** Human–Computer Interaction (Αλληλεπίδραση Ανθρώπου – Υπολογιστή), 2026–2027  
 **Phase 2 Figma Prototype:** [Phase 2 — Figma Prototype](https://www.figma.com/design/rMTbU1M8Y4RTpKEpXJpm9P/Phase-2---Figma-Prototype)
 
+## One-phone medication demo
+
+Long-press the app bar title to open **Demo Controls**. Choose **Switch role (keep data)** to switch between caregiver and elder on the same phone.
+
+1. As caregiver, open **Medications**, choose **Add medication**, and save.
+2. Switch to elder. In **Demo Controls**, choose **Trigger medication reminder** and select the medication you just added.
+3. Tap **I've taken it**, switch back to caregiver, and open **Medications** to see **Confirmed**.
+
 ---
 
 ## Live Preview (for Teammates)

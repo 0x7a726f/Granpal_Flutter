@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/granpal_repository.dart';
 import '../../theme/theme.dart';
+import '../../widgets/molecules/granpal_info_card.dart';
 import '../../widgets/molecules/medication_dose_card.dart';
 import '../../widgets/organisms/caregiver_bottom_navigation.dart';
 import '../../widgets/organisms/granpal_top_app_bar.dart';
@@ -39,6 +40,7 @@ class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
   Widget build(BuildContext context) {
     final repository = widget.repository;
     final elderName = repository.activeElder.name;
+    final activeAlert = repository.activeEmergencyAlert;
     final showSchedule = _destination == CaregiverDestination.medications;
 
     return Scaffold(
@@ -58,29 +60,51 @@ class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
       ),
       body: SafeArea(
         top: false,
-        child: IndexedStack(
-          index: showSchedule ? 1 : 0,
+        child: Column(
           children: [
-            ListView(
-              padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
-              children: [
-                Text(
-                  elderName,
-                  style: Theme.of(context).textTheme.headlineMedium,
+            if (activeAlert != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  GranPalSpacing.screenMargin,
+                  GranPalSpacing.space16,
+                  GranPalSpacing.screenMargin,
+                  0,
                 ),
-                if (repository.nextMedication case final medication?) ...[
-                  const SizedBox(height: GranPalSpacing.space16),
-                  MedicationDoseCard(
-                    medication: medication,
+                child: GranPalInfoCard(
+                  overline: activeAlert.type.bannerLabel,
+                  title: activeAlert.title,
+                  subtitle: activeAlert.subtitle,
+                  icon: Icons.warning_amber,
+                  tone: InfoCardTone.danger,
+                ),
+              ),
+            Expanded(
+              child: IndexedStack(
+                index: showSchedule ? 1 : 0,
+                children: [
+                  ListView(
+                    padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
+                    children: [
+                      Text(
+                        elderName,
+                        style: Theme.of(context).textTheme.headlineMedium,
+                      ),
+                      if (repository.nextMedication case final medication?) ...[
+                        const SizedBox(height: GranPalSpacing.space16),
+                        MedicationDoseCard(
+                          medication: medication,
+                          elderName: elderName,
+                        ),
+                      ],
+                    ],
+                  ),
+                  MedicationList(
+                    medications: repository.activeMedications,
                     elderName: elderName,
+                    onAddMedication: _openForm,
                   ),
                 ],
-              ],
-            ),
-            MedicationList(
-              medications: repository.activeMedications,
-              elderName: elderName,
-              onAddMedication: _openForm,
+              ),
             ),
           ],
         ),

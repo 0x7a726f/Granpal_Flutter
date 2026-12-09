@@ -1,0 +1,318 @@
+import 'package:sqflite/sqflite.dart';
+
+import '../models/medication_day.dart';
+import '../models/models.dart';
+import '../seed/granpal_seed_data.dart';
+import 'granpal_database.dart';
+
+/// The single on-device database shared by both roles on Android.
+class SqfliteGranPalDatabase implements GranPalDatabase {
+  late Database _db;
+
+  @override
+  Future<void> initialize({DateTime? referenceTime}) async {
+    final now = referenceTime ?? DateTime.now();
+    _db = await openDatabase(
+      'granpal.db',
+      version: 1,
+      onCreate: (db, _) async {
+        for (final statement in _schema) {
+          await db.execute(statement);
+        }
+        await _seed(db, now);
+      },
+    );
+
+    await _db.transaction((transaction) async {
+      final settings = await transaction.query(
+        'app_settings',
+        columns: ['medication_day'],
+        where: 'id = 1',
+      );
+      final today = medicationDayKey(now);
+      final lastDay = settings.single['medication_day']! as int;
+      if (today <= lastDay) return;
+
+      final medications = await transaction.query('medications');
+      final batch = transaction.batch();
+      for (final row in medications) {
+        final medication = rollMedicationToDay(Medication.fromMap(row), now);
+        batch.update(
+          'medications',
+          medication.toMap(),
+          where: 'id = ?',
+          whereArgs: [medication.id],
+        );
+      }
+      batch.update('app_settings', {'medication_day': today}, where: 'id = 1');
+      await batch.commit(noResult: true);
+    });
+  }
+
+  @override
+  Future<void> resetToSeedData({DateTime? referenceTime}) async {
+    final now = referenceTime ?? DateTime.now();
+    await _db.transaction((transaction) async {
+      for (final table in const [
+        'dose_confirmations',
+        'alerts',
+        'medications',
+        'caregivers',
+        'people',
+        'app_settings',
+      ]) {
+        await transaction.delete(table);
+      }
+      await _seed(transaction, now);
+    });
+  }
+
+  Future<void> _seed(DatabaseExecutor db, DateTime now) async {
+    final demo = GranPalSeedData.build(referenceTime: now);
+    final batch = db.batch();
+    for (final person in demo.people) {
+      batch.insert('people', person.toMap());
+    }
+    for (final caregiver in demo.caregivers) {
+      batch.insert('caregivers', caregiver.toMap());
+    }
+    for (final medication in demo.medications) {
+      batch.insert('medications', medication.toMap());
+    }
+    for (final confirmation in demo.doseConfirmations) {
+      batch.insert('dose_confirmations', _confirmationRow(confirmation));
+    }
+    for (final alert in demo.alerts) {
+      batch.insert('alerts', _alertRow(alert));
+    }
+    batch.insert('app_settings', {
+      'id': 1,
+      'medication_day': medicationDayKey(now),
+      ...demo.settings.toMap(),
+    });
+    await batch.commit(noResult: true);
+  }
+
+  Future<List<T>> _read<T>(
+    String table,
+    T Function(Map<String, Object?>) fromMap, {
+    String? elderId,
+    String orderBy = 'rowid',
+  }) async {
+    final rows = await _db.query(
+      table,
+      where: elderId == null ? null : 'elder_id = ?',
+      whereArgs: elderId == null ? null : [elderId],
+      orderBy: orderBy,
+    );
+    return List.unmodifiable(rows.map(fromMap));
+  }
+
+  Future<void> _upsert(
+    DatabaseExecutor db,
+    String table,
+    Map<String, Object?> row,
+  ) async {
+    final updated = await db.update(
+      table,
+      row,
+      where: 'id = ?',
+      whereArgs: [row['id']],
+    );
+    if (updated == 0) await db.insert(table, row);
+  }
+
+  Future<void> _write(String table, Map<String, Object?> row) =>
+      _db.transaction((transaction) => _upsert(transaction, table, row));
+
+  @override
+  Future<List<Person>> getPeople() => _read('people', Person.fromMap);
+
+  @override
+  Future<void> upsertPerson(Person person) =>
+      _write('people', {..._emptyLocation, ...person.toMap()});
+
+  @override
+  Future<List<Caregiver>> getCaregivers({String? elderId}) =>
+      _read('caregivers', Caregiver.fromMap, elderId: elderId);
+
+  @override
+  Future<void> upsertCaregiver(Caregiver caregiver) =>
+      _write('caregivers', caregiver.toMap());
+
+  @override
+  Future<List<Medication>> getMedications({String? elderId}) => _read(
+    'medications',
+    Medication.fromMap,
+    elderId: elderId,
+    orderBy: 'scheduled_hour, scheduled_minute, rowid',
+  );
+
+  @override
+  Future<void> upsertMedication(Medication medication) =>
+      _write('medications', medication.toMap());
+
+  @override
+  Future<void> deleteMedication(String id) async {
+    await _db.delete('medications', where: 'id = ?', whereArgs: [id]);
+  }
+
+  @override
+  Future<List<DoseConfirmation>> getDoseConfirmations({String? elderId}) =>
+      _read(
+        'dose_confirmations',
+        DoseConfirmation.fromMap,
+        elderId: elderId,
+        orderBy: 'recorded_at_epoch DESC, rowid',
+      );
+
+  @override
+  Future<void> insertDoseConfirmation(
+    DoseConfirmation confirmation, {
+    Medication? updatedMedication,
+  }) => _db.transaction((transaction) async {
+    final rowId = await transaction.insert(
+      'dose_confirmations',
+      _confirmationRow(confirmation),
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+    if (rowId > 0 && updatedMedication != null) {
+      await _upsert(transaction, 'medications', updatedMedication.toMap());
+    }
+  });
+
+  @override
+  Future<List<AlertEvent>> getAlerts({String? elderId}) => _read(
+    'alerts',
+    AlertEvent.fromMap,
+    elderId: elderId,
+    orderBy: 'timestamp_epoch DESC, rowid',
+  );
+
+  @override
+  Future<void> upsertAlert(AlertEvent alert) =>
+      _write('alerts', _alertRow(alert));
+
+  @override
+  Future<AppSettings> getSettings() async {
+    final rows = await _db.query('app_settings', where: 'id = 1');
+    return AppSettings.fromMap(rows.single);
+  }
+
+  @override
+  Future<void> saveSettings(AppSettings settings) async {
+    await _db.update('app_settings', settings.toMap(), where: 'id = 1');
+  }
+
+  // Keep the model's wall-clock fields and sort histories by absolute time.
+  Map<String, Object?> _confirmationRow(DoseConfirmation confirmation) => {
+    ...confirmation.toMap(),
+    'recorded_at_epoch': confirmation.recordedAt.microsecondsSinceEpoch,
+  };
+
+  Map<String, Object?> _alertRow(AlertEvent alert) => {
+    ..._emptyLocation,
+    ...alert.toMap(),
+    'timestamp_epoch': alert.timestamp.microsecondsSinceEpoch,
+  };
+
+  static const _emptyLocation = <String, Object?>{
+    'location_label': null,
+    'latitude': null,
+    'longitude': null,
+    'location_updated_at': null,
+  };
+
+  static const _schema = [
+    '''
+    CREATE TABLE people (
+      id TEXT PRIMARY KEY NOT NULL,
+      name TEXT NOT NULL,
+      relationship TEXT NOT NULL,
+      phone_number TEXT,
+      is_available INTEGER NOT NULL,
+      availability_note TEXT,
+      is_location_sharing_enabled INTEGER NOT NULL,
+      invitation_link TEXT,
+      location_label TEXT,
+      latitude REAL,
+      longitude REAL,
+      location_updated_at TEXT
+    )
+    ''',
+    '''
+    CREATE TABLE caregivers (
+      id TEXT PRIMARY KEY NOT NULL,
+      elder_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      relationship TEXT NOT NULL,
+      role_label TEXT NOT NULL,
+      phone_number TEXT,
+      is_current_user INTEGER NOT NULL,
+      is_pending_invitation INTEGER NOT NULL,
+      invitation_link TEXT
+    )
+    ''',
+    '''
+    CREATE TABLE medications (
+      id TEXT PRIMARY KEY NOT NULL,
+      elder_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      dosage TEXT NOT NULL,
+      scheduled_hour INTEGER NOT NULL,
+      scheduled_minute INTEGER NOT NULL,
+      frequency TEXT NOT NULL,
+      today_status TEXT NOT NULL,
+      today_confirmed_at TEXT,
+      next_day_scheduled_hour INTEGER,
+      next_day_scheduled_minute INTEGER,
+      next_day_schedule_effective_day INTEGER,
+      suggestion_decision TEXT NOT NULL,
+      snoozed_until TEXT
+    )
+    ''',
+    '''
+    CREATE TABLE dose_confirmations (
+      id TEXT PRIMARY KEY NOT NULL,
+      medication_id TEXT NOT NULL,
+      elder_id TEXT NOT NULL,
+      scheduled_hour INTEGER NOT NULL,
+      scheduled_minute INTEGER NOT NULL,
+      recorded_at TEXT NOT NULL,
+      recorded_at_epoch INTEGER NOT NULL,
+      was_missed INTEGER NOT NULL
+    )
+    ''',
+    '''
+    CREATE TABLE alerts (
+      id TEXT PRIMARY KEY NOT NULL,
+      elder_id TEXT NOT NULL,
+      type TEXT NOT NULL,
+      tone TEXT NOT NULL,
+      title TEXT NOT NULL,
+      subtitle TEXT NOT NULL,
+      detail_text TEXT,
+      timestamp TEXT NOT NULL,
+      timestamp_epoch INTEGER NOT NULL,
+      is_active INTEGER NOT NULL,
+      deliveries_json TEXT NOT NULL,
+      location_label TEXT,
+      latitude REAL,
+      longitude REAL,
+      location_updated_at TEXT
+    )
+    ''',
+    '''
+    CREATE TABLE app_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      medication_day INTEGER NOT NULL,
+      selected_role TEXT,
+      selected_elder_id TEXT NOT NULL,
+      voice_prompts_enabled INTEGER NOT NULL,
+      vibration_enabled INTEGER NOT NULL,
+      missed_medication_alerts_enabled INTEGER NOT NULL,
+      reminder_suggestions_enabled INTEGER NOT NULL
+    )
+    ''',
+  ];
+}

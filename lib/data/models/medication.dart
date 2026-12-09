@@ -83,6 +83,7 @@ class Medication {
     this.todayConfirmedAt,
     this.nextDayScheduledHour,
     this.nextDayScheduledMinute,
+    this.nextDayScheduleEffectiveDay,
     this.suggestionDecision = ReminderSuggestionDecision.none,
     this.snoozedUntil,
   });
@@ -100,6 +101,9 @@ class Medication {
   /// Populated when the caregiver accepts an F14 suggestion (C3a -> "From tomorrow: 14:30").
   final int? nextDayScheduledHour;
   final int? nextDayScheduledMinute;
+
+  /// Local calendar day (YYYYMMDD) on which the accepted time becomes active.
+  final int? nextDayScheduleEffectiveDay;
 
   /// Tracks whether the caregiver accepted or dismissed an F14 suggestion.
   final ReminderSuggestionDecision suggestionDecision;
@@ -142,6 +146,7 @@ class Medication {
     bool clearTodayConfirmedAt = false,
     int? nextDayScheduledHour,
     int? nextDayScheduledMinute,
+    int? nextDayScheduleEffectiveDay,
     bool clearNextDaySchedule = false,
     ReminderSuggestionDecision? suggestionDecision,
     DateTime? snoozedUntil,
@@ -165,6 +170,9 @@ class Medication {
       nextDayScheduledMinute: clearNextDaySchedule
           ? null
           : (nextDayScheduledMinute ?? this.nextDayScheduledMinute),
+      nextDayScheduleEffectiveDay: clearNextDaySchedule
+          ? null
+          : (nextDayScheduleEffectiveDay ?? this.nextDayScheduleEffectiveDay),
       suggestionDecision: suggestionDecision ?? this.suggestionDecision,
       snoozedUntil: clearSnoozedUntil
           ? null
@@ -184,6 +192,7 @@ class Medication {
     'today_confirmed_at': todayConfirmedAt?.toIso8601String(),
     'next_day_scheduled_hour': nextDayScheduledHour,
     'next_day_scheduled_minute': nextDayScheduledMinute,
+    'next_day_schedule_effective_day': nextDayScheduleEffectiveDay,
     'suggestion_decision': suggestionDecision.storageKey,
     'snoozed_until': snoozedUntil?.toIso8601String(),
   };
@@ -207,6 +216,8 @@ class Medication {
           : null,
       nextDayScheduledHour: map['next_day_scheduled_hour'] as int?,
       nextDayScheduledMinute: map['next_day_scheduled_minute'] as int?,
+      nextDayScheduleEffectiveDay:
+          map['next_day_schedule_effective_day'] as int?,
       suggestionDecision: ReminderSuggestionDecision.fromStorageKey(
         map['suggestion_decision'] as String?,
       ),
@@ -231,6 +242,7 @@ class Medication {
           todayConfirmedAt == other.todayConfirmedAt &&
           nextDayScheduledHour == other.nextDayScheduledHour &&
           nextDayScheduledMinute == other.nextDayScheduledMinute &&
+          nextDayScheduleEffectiveDay == other.nextDayScheduleEffectiveDay &&
           suggestionDecision == other.suggestionDecision &&
           snoozedUntil == other.snoozedUntil;
 
@@ -247,6 +259,7 @@ class Medication {
     todayConfirmedAt,
     nextDayScheduledHour,
     nextDayScheduledMinute,
+    nextDayScheduleEffectiveDay,
     suggestionDecision,
     snoozedUntil,
   );

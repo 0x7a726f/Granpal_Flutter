@@ -24,6 +24,7 @@ class GranPalInfoCard extends StatelessWidget {
     required this.icon,
     this.tone = InfoCardTone.neutral,
     this.trailing,
+    this.largeText = false,
   });
 
   final String overline;
@@ -32,6 +33,7 @@ class GranPalInfoCard extends StatelessWidget {
   final IconData icon;
   final InfoCardTone tone;
   final Widget? trailing;
+  final bool largeText;
 
   @override
   Widget build(BuildContext context) {
@@ -70,9 +72,11 @@ class GranPalInfoCard extends StatelessWidget {
                 const SizedBox(height: GranPalSpacing.space4),
                 Text(
                   subtitle,
-                  style: GranPalTextStyles.bodyDefault.copyWith(
-                    color: GranPalColors.textSecondary,
-                  ),
+                  style:
+                      (largeText
+                              ? GranPalTextStyles.bodyLarge
+                              : GranPalTextStyles.bodyDefault)
+                          .copyWith(color: GranPalColors.textSecondary),
                 ),
               ],
             ),

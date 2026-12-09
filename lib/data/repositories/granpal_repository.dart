@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../models/medication_day.dart';
 import '../models/models.dart';
 import '../seed/granpal_seed_data.dart';
 import 'granpal_database.dart';
@@ -17,7 +18,9 @@ class GranPalRepository extends ChangeNotifier {
   final DateTime Function() _clock;
 
   bool _isLoaded = false;
+  int? _loadedMedicationDay;
   int _idCounter = 0;
+  final _doseActionsInProgress = <String>{};
 
   List<Person> _people = const [];
   List<Caregiver> _caregivers = const [];
@@ -74,6 +77,28 @@ class GranPalRepository extends ChangeNotifier {
   /// Chronologically sorted medications for [activeElder] (C3, E1, E4).
   List<Medication> get activeMedications =>
       List.unmodifiable(_medications.where((m) => m.elderId == activeElder.id));
+
+  List<Medication> get unconfirmedMedications => List.unmodifiable(
+    activeMedications.where(
+      (medication) => medication.todayStatus != MedicationStatus.confirmed,
+    ),
+  );
+
+  /// Next dose that can be opened from E1, respecting a snoozed reminder.
+  Medication? get nextElderReminder {
+    final now = _clock();
+    final available = unconfirmedMedications.where((medication) {
+      final until = medication.snoozedUntil;
+      return until == null || !until.isAfter(now);
+    });
+    return available
+            .where(
+              (medication) =>
+                  medication.todayStatus == MedicationStatus.pending,
+            )
+            .firstOrNull ??
+        available.firstOrNull;
+  }
 
   /// Next actionable medication shown on E1 Home and C1 Dashboard
   /// (prioritizes pending, then upcoming, then falls back to latest dose).
@@ -156,10 +181,19 @@ class GranPalRepository extends ChangeNotifier {
     return List.unmodifiable(suggestions);
   }
 
-  /// Loads initial data (and seeds first-launch demo records if empty).
+  /// Loads initial data and refreshes the schedule if the local day changed.
   Future<void> initialize() async {
-    await _database.initialize(referenceTime: _clock());
+    final now = _clock();
+    await _database.initialize(referenceTime: now);
     await _reload();
+    _loadedMedicationDay = medicationDayKey(now);
+  }
+
+  /// Refreshes today's dose state when returning to the app after midnight.
+  Future<void> refreshForNewDay() async {
+    final loadedDay = _loadedMedicationDay;
+    if (loadedDay == null || medicationDayKey(_clock()) <= loadedDay) return;
+    await initialize();
   }
 
   Future<void> _reload() async {
@@ -289,44 +323,54 @@ class GranPalRepository extends ChangeNotifier {
   }
 
   /// Elder confirms a dose on E4 (T6.2) -> visible immediately on Caregiver C3.
-  Future<void> confirmDose(String medicationId) async {
-    final med = _medications.where((m) => m.id == medicationId).firstOrNull;
-    if (med == null) return;
-
-    final now = _clock();
-    final updated = med.copyWith(
-      todayStatus: MedicationStatus.confirmed,
-      todayConfirmedAt: now,
-      clearSnoozedUntil: true,
-    );
-    await _database.upsertMedication(updated);
-    await _database.insertDoseConfirmation(
-      DoseConfirmation(
-        id: _nextId('conf'),
-        medicationId: med.id,
-        elderId: med.elderId,
-        scheduledHour: med.scheduledHour,
-        scheduledMinute: med.scheduledMinute,
-        recordedAt: now,
-      ),
-    );
-    await _reload();
-  }
+  Future<void> confirmDose(String medicationId) =>
+      _updateUnconfirmedDose(medicationId, (medication, now) {
+        return _database.insertDoseConfirmation(
+          DoseConfirmation(
+            id: 'conf_${medication.id}_${medicationDayKey(now)}',
+            medicationId: medication.id,
+            elderId: medication.elderId,
+            scheduledHour: medication.scheduledHour,
+            scheduledMinute: medication.scheduledMinute,
+            recordedAt: now,
+          ),
+          updatedMedication: medication.copyWith(
+            todayStatus: MedicationStatus.confirmed,
+            todayConfirmedAt: now,
+            clearSnoozedUntil: true,
+          ),
+        );
+      });
 
   /// Elder taps "Remind me later" on E4.
   Future<void> snoozeMedication(
     String medicationId, {
     Duration duration = GranPalDemoConstants.medicationSnoozeDuration,
-  }) async {
-    final med = _medications.where((m) => m.id == medicationId).firstOrNull;
-    if (med == null) return;
-
-    final updated = med.copyWith(
-      todayStatus: MedicationStatus.pending,
-      snoozedUntil: _clock().add(duration),
+  }) => _updateUnconfirmedDose(medicationId, (medication, now) {
+    return _database.upsertMedication(
+      medication.copyWith(
+        todayStatus: MedicationStatus.pending,
+        snoozedUntil: now.add(duration),
+      ),
     );
-    await _database.upsertMedication(updated);
-    await _reload();
+  });
+
+  Future<void> _updateUnconfirmedDose(
+    String medicationId,
+    Future<void> Function(Medication, DateTime) save,
+  ) async {
+    if (!_doseActionsInProgress.add(medicationId)) return;
+    try {
+      await refreshForNewDay();
+      final medication = unconfirmedMedications
+          .where((medication) => medication.id == medicationId)
+          .firstOrNull;
+      if (medication == null) return;
+      await save(medication, _clock());
+      await _reload();
+    } finally {
+      _doseActionsInProgress.remove(medicationId);
+    }
   }
 
   /// Caregiver taps "Use 14:30" on C3a (F14).
@@ -341,6 +385,7 @@ class GranPalRepository extends ChangeNotifier {
     final updated = med.copyWith(
       nextDayScheduledHour: suggestion.suggestedHour,
       nextDayScheduledMinute: suggestion.suggestedMinute,
+      nextDayScheduleEffectiveDay: medicationDayKey(_clock(), daysAhead: 1),
       suggestionDecision: ReminderSuggestionDecision.accepted,
     );
     await _database.upsertMedication(updated);
@@ -385,17 +430,22 @@ class GranPalRepository extends ChangeNotifier {
         .toList();
 
     final isFallNoResponse = type == AlertType.possibleFallNoResponse;
+    final isHelpRequested = type == AlertType.helpRequested;
     final alert = AlertEvent(
       id: _nextId('alert'),
       elderId: elder.id,
       type: type,
       tone: AlertTone.danger,
       title: '${elder.name} needs help',
-      subtitle: isFallNoResponse
-          ? 'No answer to the safety check'
-          : 'Emergency SOS sent by ${elder.name}',
+      subtitle: switch (type) {
+        AlertType.possibleFallNoResponse => 'No answer to the safety check',
+        AlertType.helpRequested => '${elder.name} asked for help',
+        _ => 'Emergency SOS sent by ${elder.name}',
+      },
       detailText: isFallNoResponse
           ? 'No answer to the safety check within 20 seconds.'
+          : isHelpRequested
+          ? '${elder.name} asked for help during the safety check.'
           : '${elder.name} requested immediate assistance.',
       timestamp: now,
       location: elder.lastKnownLocation,
