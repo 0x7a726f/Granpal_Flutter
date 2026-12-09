@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:granpal/data/data.dart';
-import 'package:granpal/main.dart';
+import 'package:granpal/screens/dev/design_gallery_screen.dart';
 import 'package:granpal/theme/theme.dart';
 import 'package:granpal/widgets/molecules/granpal_info_card.dart';
 import 'package:granpal/widgets/molecules/granpal_select_field.dart';
@@ -121,7 +121,12 @@ void main() {
   ) async {
     await tester.binding.setSurfaceSize(const Size(412, 917));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(const GranPalApp());
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: GranPalTheme.light(),
+        home: const DesignGalleryScreen(),
+      ),
+    );
     await tester.tap(find.text('Medication preview'));
     await tester.pumpAndSettle();
 

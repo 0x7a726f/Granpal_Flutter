@@ -20,6 +20,7 @@ class AddMedicationForm extends StatefulWidget {
     super.key,
     required this.onSave,
     this.initialDraft = sampleDraft,
+    this.saveError,
   });
 
   static const MedicationDraft sampleDraft = (
@@ -30,7 +31,8 @@ class AddMedicationForm extends StatefulWidget {
   );
 
   final MedicationDraft initialDraft;
-  final ValueChanged<MedicationDraft> onSave;
+  final ValueChanged<MedicationDraft>? onSave;
+  final String? saveError;
 
   @override
   State<AddMedicationForm> createState() => _AddMedicationFormState();
@@ -60,7 +62,7 @@ class _AddMedicationFormState extends State<AddMedicationForm> {
     });
     if (_nameError != null || _doseError != null) return;
 
-    widget.onSave((
+    widget.onSave?.call((
       name: name,
       dosage: dosage,
       reminderTime: _reminderTime,
@@ -122,6 +124,19 @@ class _AddMedicationFormState extends State<AddMedicationForm> {
               ],
             ),
           ),
+          if (widget.saveError case final error?)
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: GranPalSpacing.screenMargin,
+              ),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  error,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(
               GranPalSpacing.screenMargin,
@@ -131,7 +146,7 @@ class _AddMedicationFormState extends State<AddMedicationForm> {
             ),
             child: GranPalActionButton(
               label: 'Save medication',
-              onPressed: _save,
+              onPressed: widget.onSave == null ? null : _save,
             ),
           ),
         ],

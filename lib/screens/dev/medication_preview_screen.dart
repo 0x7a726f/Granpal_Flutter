@@ -1,10 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/data.dart';
-import '../../widgets/organisms/add_medication_form.dart';
 import '../../widgets/organisms/caregiver_bottom_navigation.dart';
 import '../../widgets/organisms/granpal_top_app_bar.dart';
 import '../../widgets/organisms/medication_list.dart';
+import '../caregiver/add_medication_screen.dart';
 
 /// Exercises C3 and C4 with a repository scoped to the design preview.
 class MedicationPreviewScreen extends StatefulWidget {
@@ -31,29 +31,11 @@ class _MedicationPreviewScreenState extends State<MedicationPreviewScreen> {
     super.dispose();
   }
 
-  Future<void> _openForm() async {
-    final draft = await Navigator.of(context).push<MedicationDraft>(
+  void _openForm() {
+    Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (context) => Scaffold(
-          appBar: const GranPalTopAppBar.subpage(title: 'Add medication'),
-          body: AddMedicationForm(
-            onSave: (draft) {
-              if (ModalRoute.isCurrentOf(context) == true) {
-                Navigator.of(context).pop(draft);
-              }
-            },
-          ),
-        ),
+        builder: (_) => AddMedicationScreen(repository: _repository),
       ),
-    );
-    if (!mounted || draft == null) return;
-
-    await _repository.addMedication(
-      name: draft.name,
-      dosage: draft.dosage,
-      scheduledHour: draft.reminderTime.hour,
-      scheduledMinute: draft.reminderTime.minute,
-      frequency: draft.frequency,
     );
   }
 

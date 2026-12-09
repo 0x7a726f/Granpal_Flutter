@@ -4,12 +4,18 @@ import '../../theme/theme.dart';
 
 /// Top App Bar (Figma 96:511 and 96:523).
 class GranPalTopAppBar extends StatelessWidget implements PreferredSizeWidget {
-  const GranPalTopAppBar({super.key, required this.title}) : _showBack = false;
+  const GranPalTopAppBar({
+    super.key,
+    required this.title,
+    this.onTitleLongPress,
+  }) : _showBack = false;
 
   const GranPalTopAppBar.subpage({super.key, required this.title})
-    : _showBack = true;
+    : onTitleLongPress = null,
+      _showBack = true;
 
   final String title;
+  final VoidCallback? onTitleLongPress;
   final bool _showBack;
 
   static const double _backInset = GranPalSpacing.space8;
@@ -24,7 +30,9 @@ class GranPalTopAppBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext context) {
     return AppBar(
-      title: Text(title),
+      title: onTitleLongPress == null
+          ? Text(title)
+          : GestureDetector(onLongPress: onTitleLongPress, child: Text(title)),
       automaticallyImplyLeading: false,
       toolbarHeight: _toolbarHeight,
       bottom: const PreferredSize(

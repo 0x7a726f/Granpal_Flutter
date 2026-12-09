@@ -21,10 +21,17 @@ class CaregiverBottomNavigation extends StatelessWidget {
     super.key,
     required this.selectedDestination,
     this.onDestinationSelected,
+    this.enabledDestinations = const {
+      CaregiverDestination.home,
+      CaregiverDestination.location,
+      CaregiverDestination.medications,
+      CaregiverDestination.more,
+    },
   });
 
   final CaregiverDestination selectedDestination;
   final ValueChanged<CaregiverDestination>? onDestinationSelected;
+  final Set<CaregiverDestination> enabledDestinations;
 
   @override
   Widget build(BuildContext context) {
@@ -45,6 +52,7 @@ class CaregiverBottomNavigation extends StatelessWidget {
               icon: Icon(destination.icon),
               selectedIcon: Icon(destination.selectedIcon),
               label: destination.label,
+              enabled: enabledDestinations.contains(destination),
             ),
         ],
       ),
