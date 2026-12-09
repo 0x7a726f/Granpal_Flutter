@@ -1,0 +1,502 @@
+import 'package:flutter/foundation.dart';
+
+import '../models/models.dart';
+import '../seed/granpal_seed_data.dart';
+import 'granpal_database.dart';
+
+/// Shared application repository built on [ChangeNotifier] (Decision D2).
+///
+/// Both Elder and Caregiver screens read and mutate shared state exclusively
+/// through this repository so edits flow immediately across screens and roles
+/// on one phone (Decision D5).
+class GranPalRepository extends ChangeNotifier {
+  GranPalRepository(this._database, {DateTime Function()? clock})
+    : _clock = clock ?? DateTime.now;
+
+  final GranPalDatabase _database;
+  final DateTime Function() _clock;
+
+  bool _isLoaded = false;
+  int _idCounter = 0;
+
+  List<Person> _people = const [];
+  List<Caregiver> _caregivers = const [];
+  List<Medication> _medications = const [];
+  List<DoseConfirmation> _doseConfirmations = const [];
+  List<AlertEvent> _alerts = const [];
+  AppSettings _settings = const AppSettings();
+
+  bool get isLoaded => _isLoaded;
+  AppSettings get settings => _settings;
+  AppRole? get selectedRole => _settings.selectedRole;
+
+  List<Person> get people => List.unmodifiable(_people);
+  List<Caregiver> get caregivers => List.unmodifiable(_caregivers);
+  List<Medication> get medications => List.unmodifiable(_medications);
+  List<DoseConfirmation> get doseConfirmations =>
+      List.unmodifiable(_doseConfirmations);
+  List<AlertEvent> get alerts => List.unmodifiable(_alerts);
+
+  /// Active older adult (defaults to Grandpa).
+  Person get activeElder {
+    for (final person in _people) {
+      if (person.id == _settings.selectedElderId) return person;
+    }
+    return _people.first;
+  }
+
+  /// Caregivers connected to [activeElder].
+  List<Caregiver> get activeElderCaregivers =>
+      List.unmodifiable(_caregivers.where((c) => c.elderId == activeElder.id));
+
+  /// Primary caregiver contact (e.g. Maria for "Call Maria" on E5).
+  Caregiver? get primaryCaregiver {
+    final list = activeElderCaregivers;
+    if (list.isEmpty) return null;
+    for (final caregiver in list) {
+      if (caregiver.isCurrentUser) return caregiver;
+    }
+    return list.first;
+  }
+
+  /// Human-readable list like `"Maria and Nikos"` for E1 / E5a / C7.
+  String get activeCaregiversSummary {
+    final names = activeElderCaregivers
+        .where((c) => !c.isPendingInvitation)
+        .map((c) => c.name)
+        .toList();
+    if (names.isEmpty) return 'No caregivers yet';
+    if (names.length == 1) return names.first;
+    if (names.length == 2) return '${names[0]} and ${names[1]}';
+    return '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
+  }
+
+  /// Chronologically sorted medications for [activeElder] (C3, E1, E4).
+  List<Medication> get activeMedications =>
+      List.unmodifiable(_medications.where((m) => m.elderId == activeElder.id));
+
+  /// Next actionable medication shown on E1 Home and C1 Dashboard
+  /// (prioritizes pending, then upcoming, then falls back to latest dose).
+  Medication? get nextMedication {
+    final meds = activeMedications;
+    if (meds.isEmpty) return null;
+    for (final med in meds) {
+      if (med.todayStatus == MedicationStatus.pending) return med;
+    }
+    for (final med in meds) {
+      if (med.todayStatus == MedicationStatus.upcoming) return med;
+    }
+    return meds.first;
+  }
+
+  /// Alerts for [activeElder], newest first (C10).
+  List<AlertEvent> get activeElderAlerts =>
+      List.unmodifiable(_alerts.where((a) => a.elderId == activeElder.id));
+
+  /// Currently open SOS or fall emergency, if any (E5, C5).
+  AlertEvent? get activeEmergencyAlert {
+    for (final alert in activeElderAlerts) {
+      if (alert.isActive) return alert;
+    }
+    return null;
+  }
+
+  /// F14 adaptive reminder time suggestions computed from [DoseConfirmation]
+  /// history for medications whose average confirmation delay is >= 15 minutes
+  /// across at least 3 confirmations and not yet accepted/dismissed.
+  List<ReminderTimeSuggestion> get reminderSuggestions {
+    if (!_settings.reminderSuggestionsEnabled) return const [];
+
+    final elder = activeElder;
+    final suggestions = <ReminderTimeSuggestion>[];
+
+    for (final med in activeMedications) {
+      if (med.suggestionDecision != ReminderSuggestionDecision.none) continue;
+
+      final history = _doseConfirmations
+          .where((c) => c.medicationId == med.id && !c.wasMissed)
+          .toList();
+      if (history.length < 3) continue;
+
+      final avgDelay =
+          history.map((c) => c.delayMinutes).reduce((a, b) => a + b) /
+          history.length;
+      if (avgDelay.abs() < 15) continue;
+
+      // Round average offset to nearest 15-minute slot (e.g. +30 min -> 14:30).
+      final roundedDelta = (avgDelay / 15).round() * 15;
+      if (roundedDelta == 0) continue;
+
+      final suggestedTotal = (med.scheduledTotalMinutes + roundedDelta).clamp(
+        0,
+        23 * 60 + 45,
+      );
+      final suggestedHour = suggestedTotal ~/ 60;
+      final suggestedMinute = suggestedTotal % 60;
+
+      if (suggestedHour == med.scheduledHour &&
+          suggestedMinute == med.scheduledMinute) {
+        continue;
+      }
+
+      suggestions.add(
+        ReminderTimeSuggestion(
+          medicationId: med.id,
+          medicationName: med.name,
+          elderName: elder.name,
+          currentHour: med.scheduledHour,
+          currentMinute: med.scheduledMinute,
+          suggestedHour: suggestedHour,
+          suggestedMinute: suggestedMinute,
+          sampleCount: history.length,
+        ),
+      );
+    }
+
+    return List.unmodifiable(suggestions);
+  }
+
+  /// Loads initial data (and seeds first-launch demo records if empty).
+  Future<void> initialize() async {
+    await _database.initialize(referenceTime: _clock());
+    await _reload();
+  }
+
+  Future<void> _reload() async {
+    _people = await _database.getPeople();
+    _caregivers = await _database.getCaregivers();
+    _medications = await _database.getMedications();
+    _doseConfirmations = await _database.getDoseConfirmations();
+    _alerts = await _database.getAlerts();
+    _settings = await _database.getSettings();
+    _isLoaded = true;
+    notifyListeners();
+  }
+
+  String _nextId(String prefix) {
+    _idCounter += 1;
+    return '${prefix}_${_clock().microsecondsSinceEpoch}_$_idCounter';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Role & Demo Controls (S0, D5)
+  // ---------------------------------------------------------------------------
+
+  Future<void> selectRole(AppRole role) async {
+    final updated = _settings.copyWith(selectedRole: role);
+    await _database.saveSettings(updated);
+    await _reload();
+  }
+
+  /// Demo Controls (D5): return to S0 while preserving all database edits.
+  Future<void> switchRoleKeepData() async {
+    final updated = _settings.copyWith(clearSelectedRole: true);
+    await _database.saveSettings(updated);
+    await _reload();
+  }
+
+  /// Demo Controls (D5): wipe all edits back to clean seeded defaults + S0.
+  Future<void> resetDemoData() async {
+    await _database.resetToSeedData(referenceTime: _clock());
+    await _reload();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Older Adult Picker & Invitation (C1a, C1b, C1c)
+  // ---------------------------------------------------------------------------
+
+  /// Selects an available older adult on the caregiver dashboard.
+  /// Returns `false` if the target person is unavailable (Grandma, Aunt Eleni).
+  Future<bool> selectElder(String elderId) async {
+    final match = _people.where((p) => p.id == elderId).firstOrNull;
+    if (match == null || !match.isAvailable) return false;
+    final updated = _settings.copyWith(selectedElderId: elderId);
+    await _database.saveSettings(updated);
+    await _reload();
+    return true;
+  }
+
+  /// Creates a pending older-adult invitation (C1b -> C1c) and returns the link.
+  Future<Person> inviteOlderAdult({
+    required String name,
+    required String relationship,
+  }) async {
+    final trimmedName = name.trim();
+    final trimmedRel = relationship.trim();
+    final link = GranPalDemoConstants.buildInvitationLink(trimmedName);
+    final person = Person(
+      id: _nextId('person'),
+      name: trimmedName,
+      relationship: trimmedRel,
+      isAvailable: false,
+      availabilityNote: 'Unavailable',
+      isLocationSharingEnabled: false,
+      invitationLink: link,
+    );
+    await _database.upsertPerson(person);
+    await _reload();
+    return person;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Connected Caregivers (C7, C7a, C7b)
+  // ---------------------------------------------------------------------------
+
+  Future<Caregiver> inviteCaregiver({
+    required String name,
+    required String relationship,
+  }) async {
+    final trimmedName = name.trim();
+    final trimmedRel = relationship.trim();
+    final link = GranPalDemoConstants.buildInvitationLink(trimmedName);
+    final caregiver = Caregiver(
+      id: _nextId('caregiver'),
+      elderId: activeElder.id,
+      name: trimmedName,
+      relationship: trimmedRel,
+      isPendingInvitation: true,
+      invitationLink: link,
+    );
+    await _database.upsertCaregiver(caregiver);
+    await _reload();
+    return caregiver;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Medications & F14 Adaptive Reminders (C3, C3a, C4, E1, E4)
+  // ---------------------------------------------------------------------------
+
+  Future<Medication> addMedication({
+    required String name,
+    required String dosage,
+    required int scheduledHour,
+    required int scheduledMinute,
+    MedicationFrequency frequency = MedicationFrequency.daily,
+  }) async {
+    final medication = Medication(
+      id: _nextId('med'),
+      elderId: activeElder.id,
+      name: name.trim(),
+      dosage: dosage.trim(),
+      scheduledHour: scheduledHour,
+      scheduledMinute: scheduledMinute,
+      frequency: frequency,
+      todayStatus: MedicationStatus.upcoming,
+    );
+    await _database.upsertMedication(medication);
+    await _reload();
+    return medication;
+  }
+
+  /// Elder confirms a dose on E4 (T6.2) -> visible immediately on Caregiver C3.
+  Future<void> confirmDose(String medicationId) async {
+    final med = _medications.where((m) => m.id == medicationId).firstOrNull;
+    if (med == null) return;
+
+    final now = _clock();
+    final updated = med.copyWith(
+      todayStatus: MedicationStatus.confirmed,
+      todayConfirmedAt: now,
+      clearSnoozedUntil: true,
+    );
+    await _database.upsertMedication(updated);
+    await _database.insertDoseConfirmation(
+      DoseConfirmation(
+        id: _nextId('conf'),
+        medicationId: med.id,
+        elderId: med.elderId,
+        scheduledHour: med.scheduledHour,
+        scheduledMinute: med.scheduledMinute,
+        recordedAt: now,
+      ),
+    );
+    await _reload();
+  }
+
+  /// Elder taps "Remind me later" on E4.
+  Future<void> snoozeMedication(
+    String medicationId, {
+    Duration duration = GranPalDemoConstants.medicationSnoozeDuration,
+  }) async {
+    final med = _medications.where((m) => m.id == medicationId).firstOrNull;
+    if (med == null) return;
+
+    final updated = med.copyWith(
+      todayStatus: MedicationStatus.pending,
+      snoozedUntil: _clock().add(duration),
+    );
+    await _database.upsertMedication(updated);
+    await _reload();
+  }
+
+  /// Caregiver taps "Use 14:30" on C3a (F14).
+  Future<void> acceptReminderSuggestion(
+    ReminderTimeSuggestion suggestion,
+  ) async {
+    final med = _medications
+        .where((m) => m.id == suggestion.medicationId)
+        .firstOrNull;
+    if (med == null) return;
+
+    final updated = med.copyWith(
+      nextDayScheduledHour: suggestion.suggestedHour,
+      nextDayScheduledMinute: suggestion.suggestedMinute,
+      suggestionDecision: ReminderSuggestionDecision.accepted,
+    );
+    await _database.upsertMedication(updated);
+    await _reload();
+  }
+
+  /// Caregiver taps "Keep 14:00" on C3a (F14).
+  Future<void> dismissReminderSuggestion(String medicationId) async {
+    final med = _medications.where((m) => m.id == medicationId).firstOrNull;
+    if (med == null) return;
+
+    final updated = med.copyWith(
+      clearNextDaySchedule: true,
+      suggestionDecision: ReminderSuggestionDecision.keptOriginal,
+    );
+    await _database.upsertMedication(updated);
+    await _reload();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Safety Checks, SOS, and Alerts (E2, E5, E5a, C5, C10, T7.1)
+  // ---------------------------------------------------------------------------
+
+  /// Elder triggers SOS (E1 2s hold, E2 "I need help", or E3 "Send SOS").
+  Future<AlertEvent> triggerSos({
+    AlertType type = AlertType.sosSent,
+    DeliveryStatus initialStatus = DeliveryStatus.sending,
+  }) async {
+    final elder = activeElder;
+    final now = _clock();
+    final deliveries = activeElderCaregivers
+        .where((c) => !c.isPendingInvitation)
+        .map(
+          (c) => AlertDeliveryReceipt(
+            caregiverId: c.id,
+            caregiverName: c.name,
+            caregiverInitial: c.initial,
+            relationship: c.relationship,
+            status: initialStatus,
+          ),
+        )
+        .toList();
+
+    final isFallNoResponse = type == AlertType.possibleFallNoResponse;
+    final alert = AlertEvent(
+      id: _nextId('alert'),
+      elderId: elder.id,
+      type: type,
+      tone: AlertTone.danger,
+      title: '${elder.name} needs help',
+      subtitle: isFallNoResponse
+          ? 'No answer to the safety check'
+          : 'Emergency SOS sent by ${elder.name}',
+      detailText: isFallNoResponse
+          ? 'No answer to the safety check within 20 seconds.'
+          : '${elder.name} requested immediate assistance.',
+      timestamp: now,
+      location: elder.lastKnownLocation,
+      isActive: true,
+      deliveries: deliveries,
+    );
+    await _database.upsertAlert(alert);
+    await _reload();
+    return alert;
+  }
+
+  /// Advances delivery receipts on E5 (Sending -> Delivered -> Seen).
+  Future<void> updateAlertDeliveries(
+    String alertId,
+    List<AlertDeliveryReceipt> deliveries,
+  ) async {
+    final alert = _alerts.where((a) => a.id == alertId).firstOrNull;
+    if (alert == null) return;
+    await _database.upsertAlert(alert.copyWith(deliveries: deliveries));
+    await _reload();
+  }
+
+  /// Elder confirms "Yes, I'm fine" on E5a -> closes active SOS and logs cancellation.
+  Future<void> cancelActiveSos() async {
+    final active = activeEmergencyAlert;
+    if (active == null) return;
+
+    await _database.upsertAlert(
+      active.copyWith(
+        type: AlertType.sosCancelled,
+        tone: AlertTone.neutral,
+        title: 'False alarm',
+        subtitle: '${activeElder.name} said he was fine',
+        isActive: false,
+      ),
+    );
+    await _reload();
+  }
+
+  /// Elder answers "I'm OK" on E2 fall safety check.
+  Future<AlertEvent> recordFallCheckOk() async {
+    final elder = activeElder;
+    final alert = AlertEvent(
+      id: _nextId('alert'),
+      elderId: elder.id,
+      type: AlertType.possibleFallOk,
+      tone: AlertTone.success,
+      title: '${elder.name} is OK',
+      subtitle: 'He answered “I’m OK”',
+      timestamp: _clock(),
+      location: elder.lastKnownLocation,
+      isActive: false,
+    );
+    await _database.upsertAlert(alert);
+    await _reload();
+    return alert;
+  }
+
+  /// Caregiver acknowledges / dismisses an active emergency alert banner (C5).
+  Future<void> acknowledgeAlert(String alertId) async {
+    final alert = _alerts.where((a) => a.id == alertId).firstOrNull;
+    if (alert == null) return;
+    await _database.upsertAlert(alert.copyWith(isActive: false));
+    await _reload();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Location (C1, C2, T7.2)
+  // ---------------------------------------------------------------------------
+
+  Future<void> updateActiveElderLocation(LocationSnapshot location) async {
+    final updated = activeElder.copyWith(lastKnownLocation: location);
+    await _database.upsertPerson(updated);
+    await _reload();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Settings (C8 Grandpa's settings, C9 Notifications)
+  // ---------------------------------------------------------------------------
+
+  Future<void> updateElderSettings({
+    bool? voicePromptsEnabled,
+    bool? vibrationEnabled,
+  }) async {
+    final updated = _settings.copyWith(
+      voicePromptsEnabled: voicePromptsEnabled,
+      vibrationEnabled: vibrationEnabled,
+    );
+    await _database.saveSettings(updated);
+    await _reload();
+  }
+
+  Future<void> updateNotificationSettings({
+    bool? missedMedicationAlertsEnabled,
+    bool? reminderSuggestionsEnabled,
+  }) async {
+    final updated = _settings.copyWith(
+      missedMedicationAlertsEnabled: missedMedicationAlertsEnabled,
+      reminderSuggestionsEnabled: reminderSuggestionsEnabled,
+    );
+    await _database.saveSettings(updated);
+    await _reload();
+  }
+}
