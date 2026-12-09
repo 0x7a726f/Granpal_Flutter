@@ -126,6 +126,9 @@ void main() {
       await chooseDemoAction(tester, 'Trigger fall');
       expect(find.text('Are you okay?'), findsOneWidget);
       await tapText(tester, 'I need help');
+      expect(find.text('SOS sent'), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
 
       await chooseDemoAction(tester, 'Switch role (keep data)');
       await tapText(tester, AppRole.caregiver.label);

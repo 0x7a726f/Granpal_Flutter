@@ -9,11 +9,14 @@ import 'data/repositories/sqflite_granpal_database.dart';
 import 'screens/caregiver/caregiver_home_screen.dart';
 import 'screens/dev/design_gallery_screen.dart';
 import 'screens/elder/elder_home_screen.dart';
+import 'screens/elder/fall_check_screen.dart';
 import 'screens/elder/medication_reminder_screen.dart';
+import 'screens/elder/sos_sent_screen.dart';
 import 'screens/shared/demo_controls.dart';
 import 'screens/shared/role_selection_screen.dart';
 import 'services/phone_dialer.dart';
 import 'theme/theme.dart';
+import 'widgets/organisms/granpal_action_dialog.dart';
 
 void main() {
   registerFontLicenses();
@@ -43,6 +46,7 @@ class _GranPalAppState extends State<GranPalApp> {
   late final AppLifecycleListener _lifecycle;
   late final DateTime Function() _clock;
   Timer? _midnightTimer;
+  bool _safetyFlowOpen = false;
 
   @override
   void initState() {
@@ -104,16 +108,7 @@ class _GranPalAppState extends State<GranPalApp> {
             await _repository.resetDemoData();
           }
         case DemoAction.fall:
-          final isOkay = await showDemoFallCheck(context);
-          if (!context.mounted) return;
-          if (isOkay == true) {
-            await _repository.recordFallCheckOk();
-          } else if (isOkay == false) {
-            await _repository.triggerSos(
-              type: AlertType.helpRequested,
-              initialStatus: DeliveryStatus.delivered,
-            );
-          }
+          await _openSafetyFlow(context, checkForFall: true);
         case DemoAction.medication:
           await _repository.refreshForNewDay();
           if (!context.mounted) return;
@@ -147,6 +142,65 @@ class _GranPalAppState extends State<GranPalApp> {
           ],
         ),
       );
+    }
+  }
+
+  Future<void> _openSafetyFlow(
+    BuildContext context, {
+    bool checkForFall = false,
+  }) async {
+    if (_safetyFlowOpen ||
+        _repository.selectedRole != AppRole.elder ||
+        ModalRoute.isCurrentOf(context) != true) {
+      return;
+    }
+
+    _safetyFlowOpen = true;
+    try {
+      final navigator = Navigator.of(context);
+      AlertEvent? alert;
+      if (checkForFall) {
+        final response = await navigator.push<FallResponse>(
+          MaterialPageRoute(builder: (_) => const FallCheckScreen()),
+        );
+        if (!context.mounted || response == null) return;
+        if (response == FallResponse.okay) {
+          await _repository.recordFallCheckOk();
+          return;
+        }
+        alert = await _repository.triggerSos(
+          type: response == FallResponse.timedOut
+              ? AlertType.possibleFallNoResponse
+              : AlertType.helpRequested,
+        );
+      }
+
+      final currentAlert =
+          alert ??
+          _repository.activeEmergencyAlert ??
+          await _repository.triggerSos();
+      if (!context.mounted) return;
+      await navigator.push<void>(
+        MaterialPageRoute(
+          builder: (_) => SosSentScreen(
+            repository: _repository,
+            alert: currentAlert,
+            onCallContact: _callFamily,
+          ),
+        ),
+      );
+    } on Exception {
+      if (!context.mounted) return;
+      await showDialog<bool>(
+        context: context,
+        builder: (_) => const GranPalActionDialog(
+          title: 'Could not save the demo alert',
+          elderSized: true,
+          choices: [(label: 'Close', value: true)],
+        ),
+      );
+    } finally {
+      _safetyFlowOpen = false;
     }
   }
 
@@ -223,6 +277,7 @@ class _GranPalAppState extends State<GranPalApp> {
                 onOpenReminder: (medication) =>
                     _openMedicationReminder(context, medication),
                 onCallFamily: (caregiver) => _callFamily(context, caregiver),
+                onStartSos: () => _openSafetyFlow(context),
               ),
             },
           );

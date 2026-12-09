@@ -3,7 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/data.dart';
 import '../../theme/theme.dart';
 import '../../widgets/atoms/granpal_action_button.dart';
+import '../../widgets/atoms/sos_hold_button.dart';
 import '../../widgets/molecules/granpal_info_card.dart';
+import '../../widgets/organisms/granpal_action_dialog.dart';
 import '../../widgets/organisms/granpal_top_app_bar.dart';
 
 /// E1 composition using the shared cards and elder-sized actions.
@@ -14,12 +16,29 @@ class ElderHomeScreen extends StatelessWidget {
     required this.onOpenDemoControls,
     required this.onOpenReminder,
     required this.onCallFamily,
+    required this.onStartSos,
   });
 
   final GranPalRepository repository;
   final VoidCallback onOpenDemoControls;
   final ValueChanged<Medication> onOpenReminder;
   final ValueChanged<Caregiver> onCallFamily;
+  final VoidCallback onStartSos;
+
+  Future<void> _confirmSos(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => const GranPalActionDialog(
+        title: 'Send a demo SOS?',
+        elderSized: true,
+        choices: [
+          (label: 'Send SOS', value: true),
+          (label: 'Go back', value: false),
+        ],
+      ),
+    );
+    if (context.mounted && confirmed == true) onStartSos();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -75,13 +94,20 @@ class ElderHomeScreen extends StatelessWidget {
                 style: GranPalTextStyles.bodyLarge,
               ),
             const SizedBox(height: GranPalSpacing.space24),
-            const GranPalActionButton(
-              label: 'SOS',
-              style: ActionButtonStyle.emergency,
-              size: ActionButtonSize.large,
-              onPressed: null,
+            SosHoldButton(
+              onHeld: onStartSos,
+              onAccessibleActivate: () => _confirmSos(context),
             ),
             const SizedBox(height: GranPalSpacing.space12),
+            if (repository.activeEmergencyAlert != null) ...[
+              GranPalActionButton(
+                label: 'View active SOS',
+                style: ActionButtonStyle.secondary,
+                size: ActionButtonSize.large,
+                onPressed: onStartSos,
+              ),
+              const SizedBox(height: GranPalSpacing.space12),
+            ],
             GranPalActionButton(
               label: 'Call family',
               icon: Icons.call_outlined,

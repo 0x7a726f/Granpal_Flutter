@@ -463,15 +463,17 @@ class GranPalRepository extends ChangeNotifier {
     List<AlertDeliveryReceipt> deliveries,
   ) async {
     final alert = _alerts.where((a) => a.id == alertId).firstOrNull;
-    if (alert == null) return;
+    if (alert == null || !alert.isActive) return;
     await _database.upsertAlert(alert.copyWith(deliveries: deliveries));
     await _reload();
   }
 
   /// Elder confirms "Yes, I'm fine" on E5a -> closes active SOS and logs cancellation.
-  Future<void> cancelActiveSos() async {
-    final active = activeEmergencyAlert;
-    if (active == null) return;
+  Future<void> cancelActiveSos({String? alertId}) async {
+    final active = alertId == null
+        ? activeEmergencyAlert
+        : _alerts.where((alert) => alert.id == alertId).firstOrNull;
+    if (active == null || !active.isActive) return;
 
     await _database.upsertAlert(
       active.copyWith(

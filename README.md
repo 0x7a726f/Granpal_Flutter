@@ -11,6 +11,15 @@ Long-press the app bar title to open **Demo Controls**. Choose **Switch role (ke
 2. Switch to elder. In **Demo Controls**, choose **Trigger medication reminder** and select the medication you just added.
 3. Tap **I've taken it**, switch back to caregiver, and open **Medications** to see **Confirmed**.
 
+## Elder safety demo
+
+1. As Grandpa, hold **SOS** for two seconds to open **SOS sent**. A short tap or early release leaves you on the elder home.
+2. To test a fall, long-press **GranPal**, then choose **Trigger fall**. Tap **I'm OK** to return home, tap **I need help**, or let the 20-second timer expire to open **SOS sent**.
+3. On **SOS sent**, check the last shared location and the simulated delivery statuses. **Call Maria** opens the Android dialer. **Call 112 (simulation)** opens an in-app demo.
+4. Choose **Cancel alert**, then **Keep alert** to leave it active or **Yes, I'm fine** to save it as a false alarm and return home.
+
+The **Voice reply** dialogs on the fall check and medication reminder let you test the same choices with simulated speech.
+
 ---
 
 ## Live Preview (for Teammates)
@@ -34,13 +43,13 @@ lib/
 │   └── templates/         # 00 · Templates (Elder & Caregiver page shells)
 ├── data/
 │   ├── models/            # Domain entities (Medication, Person, Alert, Settings)
-│   └── repositories/      # Local persistence (SQLite / SharedPreferences) + seeded demo data
+│   └── repositories/      # Android SQLite and in-memory preview storage
 ├── services/              # Android subsystems (accelerometer, voice/TTS, location, alerts)
 ├── screens/
 │   ├── shared/            # S0 Role selection
 │   ├── elder/             # E1–E5a Elderly user screens
 │   ├── caregiver/         # C1–C10 Caregiver / Family screens
-│   └── dev/               # Temporary design gallery (app home until S0 exists)
+│   └── dev/               # Debug design gallery in Demo Controls
 └── main.dart
 assets/
 └── fonts/inter/           # Inter 4.1 Regular / Semi Bold / Bold + OFL licence
@@ -77,8 +86,8 @@ flutter run -d chrome
 # Isolated component canvas (Figma Assets-style live preview)
 flutter widget-preview start
 
-# Android Emulator (or connected USB Android device)
-flutter emulators --launch GranPal_Pixel_API36
+# Medium Phone emulator with the API 37 Google Play ARM64 image
+flutter emulators --launch Medium_Phone_API_37.0
 flutter run
 ```
 
@@ -104,7 +113,7 @@ flutter build apk --release
 ### Target Android SDK & Environment
 - **Flutter SDK:** `3.50.2` (stable) / **Dart SDK:** `3.14.2`
 - **Android SDK:** `minSdk 24` (Android 7.0), `compileSdk 36` / `targetSdk 36` (Android 16)
-- **Tested Emulator Image:** Google APIs Intel `x86_64` Atom System Image (API 36), Pixel 7 (`412×915` dp)
+- **Tested Emulator Image:** Medium Phone, API 37, Google Play, ARM64
 - **Release APK / Cloud Link:** *(add link here if uploaded externally)*
 
 ### Differences from Phase 2 Prototype *(Optional)*

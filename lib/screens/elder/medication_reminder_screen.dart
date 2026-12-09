@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/models/medication.dart';
 import '../../widgets/organisms/elder_medication_reminder.dart';
+import '../../widgets/organisms/granpal_action_dialog.dart';
 import '../../widgets/organisms/granpal_top_app_bar.dart';
 
 class MedicationReminderScreen extends StatefulWidget {
@@ -24,6 +25,21 @@ class MedicationReminderScreen extends StatefulWidget {
 class _MedicationReminderScreenState extends State<MedicationReminderScreen> {
   bool _isSaving = false;
   String? _errorText;
+
+  Future<void> _openVoiceReply() async {
+    final response = await showDialog<bool>(
+      context: context,
+      builder: (_) => const GranPalVoiceReplyDialog(
+        choices: [
+          (label: "I've taken it", value: true),
+          (label: 'Remind me later', value: false),
+        ],
+      ),
+    );
+    if (mounted && response != null) {
+      await _save(response ? widget.onConfirm : widget.onLater);
+    }
+  }
 
   Future<void> _save(Future<void> Function() action) async {
     if (_isSaving || ModalRoute.isCurrentOf(context) != true) return;
@@ -58,6 +74,7 @@ class _MedicationReminderScreenState extends State<MedicationReminderScreen> {
             medication: widget.medication,
             onConfirm: _isSaving ? null : () => _save(widget.onConfirm),
             onLater: _isSaving ? null : () => _save(widget.onLater),
+            onVoiceReply: _isSaving ? null : _openVoiceReply,
             errorText: _errorText,
           ),
         ),

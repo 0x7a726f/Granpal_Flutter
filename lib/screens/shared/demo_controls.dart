@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/data.dart';
 import '../../theme/theme.dart';
-import '../../widgets/atoms/granpal_action_button.dart';
 
 enum DemoAction {
   switchRole('Switch role (keep data)'),
@@ -90,31 +89,5 @@ Future<Medication?> chooseDemoMedication(
           ),
         ),
     ],
-  ),
-);
-
-/// Manual fall prompt for Demo Controls. Both choices reuse the shared store.
-Future<bool?> showDemoFallCheck(BuildContext context) => showDialog<bool>(
-  context: context,
-  builder: (context) => AlertDialog(
-    title: const Text('Are you okay?'),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        GranPalActionButton(
-          label: "I'm OK",
-          size: ActionButtonSize.large,
-          onPressed: () => Navigator.pop(context, true),
-        ),
-        const SizedBox(height: GranPalSpacing.space8),
-        GranPalActionButton(
-          label: 'I need help',
-          size: ActionButtonSize.large,
-          style: ActionButtonStyle.secondary,
-          onPressed: () => Navigator.pop(context, false),
-        ),
-      ],
-    ),
-    scrollable: true,
   ),
 );

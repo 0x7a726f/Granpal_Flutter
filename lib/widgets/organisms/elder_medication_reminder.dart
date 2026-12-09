@@ -12,12 +12,14 @@ class ElderMedicationReminder extends StatelessWidget {
     required this.medication,
     required this.onConfirm,
     required this.onLater,
+    required this.onVoiceReply,
     this.errorText,
   });
 
   final Medication medication;
   final VoidCallback? onConfirm;
   final VoidCallback? onLater;
+  final VoidCallback? onVoiceReply;
   final String? errorText;
 
   @override
@@ -47,6 +49,14 @@ class ElderMedicationReminder extends StatelessWidget {
           style: ActionButtonStyle.secondary,
           size: ActionButtonSize.large,
           onPressed: onLater,
+        ),
+        const SizedBox(height: GranPalSpacing.space12),
+        GranPalActionButton(
+          label: 'Voice reply',
+          icon: Icons.mic_none,
+          style: ActionButtonStyle.tertiary,
+          size: ActionButtonSize.large,
+          onPressed: onVoiceReply,
         ),
         if (errorText case final error?) ...[
           const SizedBox(height: GranPalSpacing.space16),
