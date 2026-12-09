@@ -108,7 +108,11 @@ flutter build apk --release
 - **Release APK / Cloud Link:** *(add link here if uploaded externally)*
 
 ### Differences from Phase 2 Prototype *(Optional)*
-- *(Document any intentional adjustments made during implementation.)*
+- **Card headings in normal case.** The small top line of the information cards reads "08:00 · Scheduled dose" instead of Figma's capitals "08:00 · SCHEDULED DOSE". Normal case is easier to read.
+- **Frequency field on C4 shows its arrow.** The C4 frame hides the down arrow, while the Frequency Selector component it uses shows it. The app follows the component, so the field looks like a list you can open.
+- **Open Frequency field.** It uses the Select Field's Focused state (2 dp green outline) and its arrow points up. Figma's open Frequency Selector keeps the 1 dp outline and the down arrow, and leaves the Focused state unused.
+- **Icons.** The app uses similar Material icons instead of Figma's own 27-icon set (`GranPal/Icon/…`), so no extra package is needed. Shapes differ slightly; meaning and position are the same.
+- **Time picker.** It opens in 24-hour typing mode with neither box highlighted. Figma highlights Hour from the start; Flutter's picker highlights it only after a tap. Its small clock icon is Material's outline clock, while Figma shows a filled one.
 
 ### Demo Video *(Optional, ≤ 3 min)*
 - *(Add screen recording link here.)*

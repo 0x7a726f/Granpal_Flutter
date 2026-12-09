@@ -16,7 +16,10 @@ class MedicationDoseCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (tone, icon) = switch (medication.todayStatus) {
-      MedicationStatus.confirmed => (InfoCardTone.success, Icons.check_circle),
+      MedicationStatus.confirmed => (
+        InfoCardTone.success,
+        Icons.check_circle_outline,
+      ),
       MedicationStatus.pending => (InfoCardTone.warning, Icons.schedule),
       MedicationStatus.upcoming => (
         InfoCardTone.neutral,

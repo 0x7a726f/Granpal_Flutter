@@ -277,7 +277,7 @@ class _TextStyleList extends StatelessWidget {
     ('Label/Default · Semi Bold 16/24', GranPalTextStyles.labelDefault),
     ('Label/Small · Semi Bold 14/20', GranPalTextStyles.labelSmall),
     ('Caption · Regular 14/20', GranPalTextStyles.caption),
-    ('OVERLINE · SEMI BOLD 14/20', GranPalTextStyles.overline),
+    ('Overline · Semi Bold 14/20', GranPalTextStyles.overline),
   ];
 
   @override

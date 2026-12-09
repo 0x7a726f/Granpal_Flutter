@@ -42,7 +42,7 @@ class MedicationList extends StatelessWidget {
             overline: 'Suggested reminder time',
             title: item.title,
             subtitle: item.shortReason,
-            icon: Icons.schedule,
+            icon: Icons.history,
             trailing: const Icon(
               Icons.chevron_right,
               color: GranPalColors.textSecondary,
@@ -52,6 +52,7 @@ class MedicationList extends StatelessWidget {
         const SizedBox(height: GranPalSpacing.space16),
         GranPalActionButton(
           label: 'Add medication',
+          icon: Icons.add,
           style: ActionButtonStyle.secondary,
           onPressed: onAddMedication,
         ),

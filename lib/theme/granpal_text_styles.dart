@@ -104,10 +104,11 @@ abstract final class GranPalTextStyles {
     leadingDistribution: TextLeadingDistribution.even,
   );
 
-  /// Overline · Semi Bold 14/20 · +4 % · UPPER CASE. Section labels.
+  /// Overline · Semi Bold 14/20 · +4 %. Section labels.
   ///
-  /// Figma sets this style to upper case. Flutter text styles cannot change
-  /// letter case, so the widget must pass the text with `.toUpperCase()`.
+  /// Figma sets this style to upper case. GranPal keeps the text as written,
+  /// on purpose ("08:00 · Scheduled dose"), so widgets pass it unchanged.
+  /// The README lists this under "Differences from Phase 2 Prototype".
   static const TextStyle overline = TextStyle(
     fontFamily: fontFamily,
     fontSize: 14,

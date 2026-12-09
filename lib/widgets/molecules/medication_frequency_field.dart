@@ -3,8 +3,14 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/models/medication.dart';
 import '../../theme/theme.dart';
 import 'granpal_select_field.dart';
+import 'granpal_selection_option.dart';
 
 /// Daily/Weekly selector (Figma 49:813).
+///
+/// Closed, it shows the chevron, as the component does (the C4 frame hides
+/// it). Open, the field uses the Select Field's Focused state (49:740) with
+/// an up chevron, and the choices are Selection Options (41:352) 8 dp below.
+/// Both points are listed in the README differences.
 class MedicationFrequencyField extends StatefulWidget {
   const MedicationFrequencyField({
     super.key,
@@ -49,35 +55,12 @@ class _MedicationFrequencyFieldState extends State<MedicationFrequencyField> {
         ),
         if (_isOpen) ...[
           const SizedBox(height: GranPalSpacing.space8),
-          Material(
-            color: GranPalColors.bgSurface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(GranPalRadii.radius12),
-              side: const BorderSide(color: GranPalColors.borderSubtle),
+          for (final frequency in MedicationFrequency.values)
+            GranPalSelectionOption(
+              label: frequency.label,
+              selected: frequency == widget.value,
+              onTap: () => _choose(frequency),
             ),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                for (final frequency in MedicationFrequency.values)
-                  ListTile(
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: GranPalSpacing.space16,
-                    ),
-                    minTileHeight: GranPalSizes.button,
-                    titleTextStyle: GranPalTextStyles.bodyDefault.copyWith(
-                      color: GranPalColors.textPrimary,
-                    ),
-                    title: Text(frequency.label),
-                    selected: frequency == widget.value,
-                    selectedTileColor: GranPalColors.stateSelected,
-                    trailing: frequency == widget.value
-                        ? const Icon(Icons.check)
-                        : null,
-                    onTap: () => _choose(frequency),
-                  ),
-              ],
-            ),
-          ),
         ],
       ],
     );
