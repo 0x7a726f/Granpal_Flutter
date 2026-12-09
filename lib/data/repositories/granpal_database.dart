@@ -2,11 +2,10 @@ import '../models/models.dart';
 
 /// Abstract storage contract (Decision D1).
 ///
-/// Android uses a `sqflite` implementation (Stage 5, T5.1); the web preview
-/// and unit tests use [InMemoryGranPalDatabase] behind this same interface so
-/// screens and [GranPalRepository] never depend directly on a concrete DB.
+/// Android uses SQLite while browser previews and widget tests use an
+/// in-memory store. Screens work with the shared repository.
 abstract class GranPalDatabase {
-  /// Initializes storage and seeds fictional demo records if empty (idempotent).
+  /// Seeds first-launch data and rolls the schedule forward on a later day.
   Future<void> initialize({DateTime? referenceTime});
 
   /// Wipes all records and restores the clean seeded demo dataset (D5 Reset).
@@ -27,7 +26,12 @@ abstract class GranPalDatabase {
 
   // Historical dose confirmations (powers F14 adaptive reminders)
   Future<List<DoseConfirmation>> getDoseConfirmations({String? elderId});
-  Future<void> insertDoseConfirmation(DoseConfirmation confirmation);
+
+  /// Stores the confirmation and any associated status change together.
+  Future<void> insertDoseConfirmation(
+    DoseConfirmation confirmation, {
+    Medication? updatedMedication,
+  });
 
   // Alerts (falls, SOS, missed medication)
   Future<List<AlertEvent>> getAlerts({String? elderId});

@@ -133,7 +133,145 @@ void main() {
     });
   });
 
+  group('Local medication day', () {
+    test('seed history and confirmations use the current hour', () {
+      for (final now in [
+        DateTime(2026, 12, 9),
+        DateTime(2026, 12, 9, 8, 2),
+        DateTime(2026, 12, 9, 9),
+      ]) {
+        final seed = GranPalSeedData.build(referenceTime: now);
+        expect(
+          seed.alerts.every((alert) => !alert.timestamp.isAfter(now)),
+          isTrue,
+        );
+        expect(
+          seed.doseConfirmations.every((dose) => !dose.recordedAt.isAfter(now)),
+          isTrue,
+        );
+        expect(seed.medications[1].todayStatus, MedicationStatus.upcoming);
+      }
+
+      final beforeConfirmation = GranPalSeedData.build(
+        referenceTime: DateTime(2026, 12, 9, 8, 2),
+      );
+      final morning = beforeConfirmation.medications.first;
+      expect(morning.todayStatus, MedicationStatus.pending);
+      expect(morning.todayConfirmedAt, isNull);
+    });
+
+    test(
+      'keeps state on the same day and applies F14 once the date advances',
+      () async {
+        var now = DateTime(2026, 12, 31, 23, 55);
+        final db = InMemoryGranPalDatabase();
+        final repo = GranPalRepository(db, clock: () => now);
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        await repo.selectRole(AppRole.caregiver);
+        await repo.snoozeMedication('med_evening');
+        await repo.acceptReminderSuggestion(repo.reminderSuggestions.single);
+
+        Medication medication(String id) => repo.activeMedications.singleWhere(
+          (medication) => medication.id == id,
+        );
+
+        await repo.initialize();
+        expect(
+          medication('med_morning').todayStatus,
+          MedicationStatus.confirmed,
+        );
+        expect(medication('med_evening').snoozedUntil, isNotNull);
+        expect(medication('med_vitamin_d').formattedTime, '14:00');
+        expect(
+          medication('med_vitamin_d').nextDayScheduleEffectiveDay,
+          20270101,
+        );
+        expect(
+          Medication.fromMap(medication('med_vitamin_d').toMap()),
+          medication('med_vitamin_d'),
+        );
+
+        final confirmationCount = repo.doseConfirmations.length;
+        now = DateTime(2027, 1, 1, 9);
+        await repo.refreshForNewDay();
+        expect(medication('med_morning').todayStatus, MedicationStatus.pending);
+        expect(medication('med_morning').todayConfirmedAt, isNull);
+        expect(
+          medication('med_evening').todayStatus,
+          MedicationStatus.upcoming,
+        );
+        expect(medication('med_evening').snoozedUntil, isNull);
+        expect(medication('med_vitamin_d').formattedTime, '14:30');
+        expect(medication('med_vitamin_d').nextDayScheduleEffectiveDay, isNull);
+        expect(medication('med_vitamin_d').suggestionOutcomeNote, isNull);
+        expect(repo.reminderSuggestions, isEmpty);
+        expect(repo.selectedRole, AppRole.caregiver);
+        expect(repo.doseConfirmations, hasLength(confirmationCount));
+
+        await repo.confirmDose('med_morning');
+        await repo.initialize();
+        expect(
+          medication('med_morning').todayStatus,
+          MedicationStatus.confirmed,
+        );
+        expect(repo.doseConfirmations, hasLength(confirmationCount + 1));
+      },
+    );
+
+    test(
+      'uses the day after the acceptance even if a rollover was missed',
+      () async {
+        var now = DateTime(2026, 12, 9, 14, 5);
+        final repo = GranPalRepository(
+          InMemoryGranPalDatabase(),
+          clock: () => now,
+        );
+        addTearDown(repo.dispose);
+        await repo.initialize();
+
+        Medication vitaminD() => repo.activeMedications.singleWhere(
+          (med) => med.id == 'med_vitamin_d',
+        );
+
+        now = DateTime(2026, 12, 10, 0, 5);
+        await repo.acceptReminderSuggestion(repo.reminderSuggestions.single);
+        await repo.initialize();
+        expect(vitaminD().formattedTime, '14:00');
+        expect(vitaminD().suggestionOutcomeNote, 'From tomorrow: 14:30');
+
+        now = DateTime(2026, 12, 13);
+        await repo.initialize();
+        expect(vitaminD().formattedTime, '14:30');
+        expect(vitaminD().suggestionOutcomeNote, isNull);
+      },
+    );
+  });
+
   group('Medication flow & F14 adaptive reminder timing', () {
+    test('concurrent and repeated confirmation records one dose', () async {
+      final repo = await createRepo();
+      addTearDown(repo.dispose);
+
+      await Future.wait([
+        repo.confirmDose('med_vitamin_d'),
+        repo.confirmDose('med_vitamin_d'),
+      ]);
+      await repo.confirmDose('med_vitamin_d');
+      await repo.snoozeMedication('med_vitamin_d');
+
+      final today = repo.doseConfirmations.where(
+        (dose) =>
+            dose.medicationId == 'med_vitamin_d' && dose.recordedAt == fixedNow,
+      );
+      expect(today, hasLength(1));
+      final medication = repo.activeMedications.singleWhere(
+        (item) => item.id == 'med_vitamin_d',
+      );
+      expect(medication.todayStatus, MedicationStatus.confirmed);
+      expect(medication.snoozedUntil, isNull);
+    });
+
     test(
       'computes F14 suggestion for Vitamin D and handles accept/dismiss',
       () async {
@@ -164,6 +302,29 @@ void main() {
         expect(kept.suggestionOutcomeNote, 'Reminder stays at 14:00');
       },
     );
+
+    test('a new medication gets its status from the current time', () async {
+      // fixedNow is 14:05: 14:00 has passed, 20:00 has not.
+      final repo = await createRepo();
+      final past = await repo.addMedication(
+        name: 'Calcium',
+        dosage: '1 tablet',
+        scheduledHour: 14,
+        scheduledMinute: 0,
+      );
+      final later = await repo.addMedication(
+        name: 'Magnesium',
+        dosage: '1 tablet',
+        scheduledHour: 20,
+        scheduledMinute: 0,
+        frequency: MedicationFrequency.weekly,
+      );
+      MedicationStatus statusOf(Medication added) => repo.activeMedications
+          .firstWhere((m) => m.id == added.id)
+          .todayStatus;
+      expect(statusOf(past), MedicationStatus.pending);
+      expect(statusOf(later), MedicationStatus.upcoming);
+    });
 
     test(
       'adding, confirming, and snoozing medications updates shared state',

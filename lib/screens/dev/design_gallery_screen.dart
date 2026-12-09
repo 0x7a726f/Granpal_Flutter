@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../theme/theme.dart';
 import '../../widgets/atoms/granpal_action_button.dart';
 import '../../widgets/molecules/granpal_text_field.dart';
+import 'medication_preview_screen.dart';
 
 /// Temporary developer screen (not a Figma screen): shows the Stage 3 design
 /// system — colours, text styles, Action Button and Text Field — so they can
@@ -75,6 +76,15 @@ class _DesignGalleryScreenState extends State<DesignGalleryScreen> {
           GranPalSpacing.space32,
         ),
         children: [
+          GranPalActionButton(
+            label: 'Medication preview',
+            style: ActionButtonStyle.secondary,
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => const MedicationPreviewScreen(),
+              ),
+            ),
+          ),
           const _SectionTitle('Colours'),
           const _ColourGrid(),
           const _SectionTitle('Text styles'),
@@ -267,7 +277,7 @@ class _TextStyleList extends StatelessWidget {
     ('Label/Default · Semi Bold 16/24', GranPalTextStyles.labelDefault),
     ('Label/Small · Semi Bold 14/20', GranPalTextStyles.labelSmall),
     ('Caption · Regular 14/20', GranPalTextStyles.caption),
-    ('OVERLINE · SEMI BOLD 14/20', GranPalTextStyles.overline),
+    ('Overline · Semi Bold 14/20', GranPalTextStyles.overline),
   ];
 
   @override
