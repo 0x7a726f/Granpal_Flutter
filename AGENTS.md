@@ -11,7 +11,7 @@ Android app for the NTUA HCI course (2026–27). GranPal helps an older adult ("
 - Work bottom-up and only on the bounded piece you are asked for (one token set, one widget, one screen, one test, one bug). Do not build several steps at once.
 - Never generate whole screens or the whole app from the Figma file or from a description. The Figma MCP may be used only to read values (colours, sizes, states) of the component being built.
 - Never commit, push, merge or open pull requests. The human does all git operations.
-- When AI helped, propose a one-line entry for `AI_USE.md` (date, area, tool, how it helped). The human adds it.
+- `AI_USE.md` is filled in once, at the end of the project (step 12). Do not propose entries for each piece.
 - Explain what you changed in plain words at the end, so the human can describe it in the oral exam.
 
 ## How to work

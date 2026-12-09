@@ -48,3 +48,6 @@ app.*.map.json
 .widget_preview/
 
 CLAUDE.local.md
+
+# Personal VS Code settings (local paths)
+.vscode/settings.json
