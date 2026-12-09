@@ -13,8 +13,8 @@ import 'screens/elder/fall_check_screen.dart';
 import 'screens/elder/medication_reminder_screen.dart';
 import 'screens/elder/sos_sent_screen.dart';
 import 'screens/shared/demo_controls.dart';
+import 'screens/shared/contact_actions.dart';
 import 'screens/shared/role_selection_screen.dart';
-import 'services/phone_dialer.dart';
 import 'theme/theme.dart';
 import 'widgets/organisms/granpal_action_dialog.dart';
 
@@ -222,23 +222,9 @@ class _GranPalAppState extends State<GranPalApp> {
 
   Future<void> _callFamily(BuildContext context, Caregiver caregiver) async {
     final number = caregiver.phoneNumber;
-    if (number == null || await PhoneDialer.open(number) || !context.mounted) {
-      return;
+    if (number != null) {
+      await openContactDialer(context, caregiver.name, number);
     }
-
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Call ${caregiver.name}'),
-        content: SelectableText(number),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
   }
 
   @override

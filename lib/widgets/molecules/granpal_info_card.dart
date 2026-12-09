@@ -25,6 +25,7 @@ class GranPalInfoCard extends StatelessWidget {
     this.tone = InfoCardTone.neutral,
     this.trailing,
     this.largeText = false,
+    this.onTap,
   });
 
   final String overline;
@@ -34,20 +35,12 @@ class GranPalInfoCard extends StatelessWidget {
   final InfoCardTone tone;
   final Widget? trailing;
   final bool largeText;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final border = tone == InfoCardTone.neutral
-        ? Border.all(color: GranPalColors.borderSubtle)
-        : null;
-
-    return Container(
+    final content = Padding(
       padding: const EdgeInsets.all(GranPalSpacing.space16),
-      decoration: BoxDecoration(
-        color: tone.background,
-        borderRadius: BorderRadius.circular(GranPalRadii.radius16),
-        border: border,
-      ),
       child: Row(
         children: [
           Icon(icon, size: GranPalSizes.icon, color: tone.iconColor),
@@ -87,6 +80,22 @@ class GranPalInfoCard extends StatelessWidget {
           ],
         ],
       ),
+    );
+    return Material(
+      color: tone.background,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GranPalRadii.radius16),
+        side: tone == InfoCardTone.neutral
+            ? const BorderSide(color: GranPalColors.borderSubtle)
+            : BorderSide.none,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: onTap == null
+          ? content
+          : Semantics(
+              button: true,
+              child: InkWell(onTap: onTap, child: content),
+            ),
     );
   }
 }

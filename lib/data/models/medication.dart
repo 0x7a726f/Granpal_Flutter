@@ -296,7 +296,8 @@ class DoseConfirmation {
   /// Confirmation offset in minutes relative to scheduled time on that date.
   int get delayMinutes {
     final scheduledMinutes = scheduledHour * 60 + scheduledMinute;
-    final actualMinutes = recordedAt.hour * 60 + recordedAt.minute;
+    final actual = recordedAt.toLocal();
+    final actualMinutes = actual.hour * 60 + actual.minute;
     return actualMinutes - scheduledMinutes;
   }
 

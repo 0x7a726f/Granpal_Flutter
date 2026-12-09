@@ -183,9 +183,10 @@ class AlertEvent {
 
   /// Day group heading in C10 (`TODAY`, `YESTERDAY`, or weekday name).
   String daySectionLabel({DateTime? referenceTime}) {
-    final now = referenceTime ?? DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final eventDay = DateTime(timestamp.year, timestamp.month, timestamp.day);
+    final now = (referenceTime ?? DateTime.now()).toLocal();
+    final event = timestamp.toLocal();
+    final today = DateTime.utc(now.year, now.month, now.day);
+    final eventDay = DateTime.utc(event.year, event.month, event.day);
     final dayDiff = today.difference(eventDay).inDays;
     if (dayDiff == 0) return 'TODAY';
     if (dayDiff == 1) return 'YESTERDAY';
@@ -198,7 +199,7 @@ class AlertEvent {
       'SATURDAY',
       'SUNDAY',
     ];
-    return weekdays[timestamp.weekday - 1];
+    return weekdays[event.weekday - 1];
   }
 
   AlertEvent copyWith({

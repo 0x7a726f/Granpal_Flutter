@@ -249,6 +249,55 @@ void main() {
   });
 
   group('Medication flow & F14 adaptive reminder timing', () {
+    test(
+      'F14 samples distinct days and early responses reduce the average delay',
+      () async {
+        final database = InMemoryGranPalDatabase();
+        final now = DateTime(2026, 12, 9, 18);
+        final repo = GranPalRepository(database, clock: () => now);
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        final medication = await repo.addMedication(
+          name: 'Test medication',
+          dosage: '1 tablet',
+          scheduledHour: 14,
+          scheduledMinute: 0,
+        );
+        var index = 0;
+        Future<void> record(int day, int hour, int minute) =>
+            database.insertDoseConfirmation(
+              DoseConfirmation(
+                id: 'test-confirmation-${index++}',
+                medicationId: medication.id,
+                elderId: medication.elderId,
+                scheduledHour: 14,
+                scheduledMinute: 0,
+                recordedAt: DateTime(2026, 12, day, hour, minute),
+              ),
+            );
+        ReminderTimeSuggestion? suggestion() => repo.reminderSuggestions
+            .where((item) => item.medicationId == medication.id)
+            .firstOrNull;
+
+        await record(6, 14, 32);
+        await record(6, 14, 35);
+        await record(6, 14, 36);
+        await record(7, 14, 32);
+        await repo.initialize();
+        expect(suggestion(), isNull);
+
+        await record(8, 13, 30);
+        await record(8, 14, 30);
+        await repo.initialize();
+        expect(suggestion(), isNull);
+
+        await record(9, 14, 35);
+        await repo.initialize();
+        expect(suggestion()?.sampleCount, 4);
+        expect(suggestion()?.suggestedTimeLabel, '14:15');
+      },
+    );
+
     test('concurrent and repeated confirmation records one dose', () async {
       final repo = await createRepo();
       addTearDown(repo.dispose);

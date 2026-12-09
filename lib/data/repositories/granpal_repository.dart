@@ -128,7 +128,7 @@ class GranPalRepository extends ChangeNotifier {
 
   /// F14 adaptive reminder time suggestions computed from [DoseConfirmation]
   /// history for medications whose average confirmation delay is >= 15 minutes
-  /// across at least 3 confirmations and not yet accepted/dismissed.
+  /// across at least 3 distinct days and not yet accepted/dismissed.
   List<ReminderTimeSuggestion> get reminderSuggestions {
     if (!_settings.reminderSuggestionsEnabled) return const [];
 
@@ -138,20 +138,24 @@ class GranPalRepository extends ChangeNotifier {
     for (final med in activeMedications) {
       if (med.suggestionDecision != ReminderSuggestionDecision.none) continue;
 
-      final history = _doseConfirmations
-          .where((c) => c.medicationId == med.id && !c.wasMissed)
-          .toList();
-      if (history.length < 3) continue;
+      final confirmations = <int, DoseConfirmation>{};
+      // History is newest first. Keep the first recorded response on each day.
+      for (final dose in _doseConfirmations.reversed) {
+        if (dose.medicationId != med.id || dose.wasMissed) continue;
+        final day = medicationDayKey(dose.recordedAt.toLocal());
+        confirmations.putIfAbsent(day, () => dose);
+      }
+      if (confirmations.length < 3) continue;
 
       final avgDelay =
-          history.map((c) => c.delayMinutes).reduce((a, b) => a + b) /
-          history.length;
-      if (avgDelay.abs() < 15) continue;
+          confirmations.values
+              .map((dose) => dose.delayMinutes)
+              .reduce((first, second) => first + second) /
+          confirmations.length;
+      if (avgDelay < 15) continue;
 
       // Round average offset to nearest 15-minute slot (e.g. +30 min -> 14:30).
       final roundedDelta = (avgDelay / 15).round() * 15;
-      if (roundedDelta == 0) continue;
-
       final suggestedTotal = (med.scheduledTotalMinutes + roundedDelta).clamp(
         0,
         23 * 60 + 45,
@@ -173,7 +177,7 @@ class GranPalRepository extends ChangeNotifier {
           currentMinute: med.scheduledMinute,
           suggestedHour: suggestedHour,
           suggestedMinute: suggestedMinute,
-          sampleCount: history.length,
+          sampleCount: confirmations.length,
         ),
       );
     }
