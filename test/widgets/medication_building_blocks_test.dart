@@ -216,6 +216,52 @@ void main() {
     expect(options, findsNothing);
   });
 
+  testWidgets('only one field looks active: frequency list and text field', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: GranPalTheme.light(),
+        home: Scaffold(
+          body: Column(
+            children: [
+              const TextField(decoration: InputDecoration(labelText: 'Dose')),
+              MedicationFrequencyField(
+                value: MedicationFrequency.daily,
+                onChanged: (_) {},
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    EditableText doseText() =>
+        tester.widget<EditableText>(find.byType(EditableText));
+    final options = find.byType(GranPalSelectionOption);
+
+    // Open list, then tap the dose field: the list closes.
+    await tester.tap(find.text('Frequency'));
+    await tester.pumpAndSettle();
+    expect(options, findsNWidgets(2));
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(doseText().focusNode.hasFocus, isTrue);
+    expect(options, findsNothing);
+    expect(find.byIcon(Icons.expand_more), findsOneWidget);
+
+    // Dose field focused, then open the list: the dose field loses focus.
+    await tester.tap(find.text('Frequency'));
+    await tester.pumpAndSettle();
+    expect(options, findsNWidgets(2));
+    expect(doseText().focusNode.hasFocus, isFalse);
+
+    // Choosing an option still works after the focus changes.
+    await tester.tap(find.text('Weekly'));
+    await tester.pumpAndSettle();
+    expect(options, findsNothing);
+  });
+
   testWidgets('disabled frequency control stays closed and at 45% opacity', (
     tester,
   ) async {

@@ -111,6 +111,27 @@ void main() {
     },
   );
 
+  testWidgets('Android Back on a caregiver tab returns to Home first', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const GranPalApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(AppRole.caregiver.label));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Medications'));
+    await tester.pumpAndSettle();
+    int selectedTab() =>
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex;
+    expect(selectedTab(), 2);
+
+    // Simulates the Android system Back button.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(selectedTab(), 0);
+    expect(find.text('Today’s schedule'), findsNothing);
+    expect(find.text('Grandpa'), findsOneWidget);
+  });
+
   testWidgets('gallery: the name check shows and clears the field error', (
     WidgetTester tester,
   ) async {

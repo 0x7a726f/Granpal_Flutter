@@ -43,70 +43,82 @@ class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
     final activeAlert = repository.activeEmergencyAlert;
     final showSchedule = _destination == CaregiverDestination.medications;
 
-    return Scaffold(
-      appBar: GranPalTopAppBar(
-        title: showSchedule ? 'Medications' : 'GranPal',
-        onTitleLongPress: widget.onOpenDemoControls,
-      ),
-      bottomNavigationBar: CaregiverBottomNavigation(
-        selectedDestination: _destination,
-        enabledDestinations: const {
-          CaregiverDestination.home,
-          CaregiverDestination.medications,
-        },
-        onDestinationSelected: (destination) {
-          setState(() => _destination = destination);
-        },
-      ),
-      body: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            if (activeAlert != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  GranPalSpacing.screenMargin,
-                  GranPalSpacing.space16,
-                  GranPalSpacing.screenMargin,
-                  0,
+    // Android Back returns to the Home tab first, then leaves the app.
+    return PopScope(
+      canPop: _destination == CaregiverDestination.home,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          setState(() => _destination = CaregiverDestination.home);
+        }
+      },
+      child: Scaffold(
+        appBar: GranPalTopAppBar(
+          title: showSchedule ? 'Medications' : 'GranPal',
+          onTitleLongPress: widget.onOpenDemoControls,
+        ),
+        bottomNavigationBar: CaregiverBottomNavigation(
+          selectedDestination: _destination,
+          enabledDestinations: const {
+            CaregiverDestination.home,
+            CaregiverDestination.medications,
+          },
+          onDestinationSelected: (destination) {
+            setState(() => _destination = destination);
+          },
+        ),
+        body: SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              if (activeAlert != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    GranPalSpacing.screenMargin,
+                    GranPalSpacing.space16,
+                    GranPalSpacing.screenMargin,
+                    0,
+                  ),
+                  child: GranPalInfoCard(
+                    overline: activeAlert.type.bannerLabel,
+                    title: activeAlert.title,
+                    subtitle: activeAlert.subtitle,
+                    icon: Icons.warning_amber,
+                    tone: InfoCardTone.danger,
+                  ),
                 ),
-                child: GranPalInfoCard(
-                  overline: activeAlert.type.bannerLabel,
-                  title: activeAlert.title,
-                  subtitle: activeAlert.subtitle,
-                  icon: Icons.warning_amber,
-                  tone: InfoCardTone.danger,
-                ),
-              ),
-            Expanded(
-              child: IndexedStack(
-                index: showSchedule ? 1 : 0,
-                children: [
-                  ListView(
-                    padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
-                    children: [
-                      Text(
-                        elderName,
-                        style: Theme.of(context).textTheme.headlineMedium,
+              Expanded(
+                child: IndexedStack(
+                  index: showSchedule ? 1 : 0,
+                  children: [
+                    ListView(
+                      padding: const EdgeInsets.all(
+                        GranPalSpacing.screenMargin,
                       ),
-                      if (repository.nextMedication case final medication?) ...[
-                        const SizedBox(height: GranPalSpacing.space16),
-                        MedicationDoseCard(
-                          medication: medication,
-                          elderName: elderName,
+                      children: [
+                        Text(
+                          elderName,
+                          style: Theme.of(context).textTheme.headlineMedium,
                         ),
+                        if (repository.nextMedication
+                            case final medication?) ...[
+                          const SizedBox(height: GranPalSpacing.space16),
+                          MedicationDoseCard(
+                            medication: medication,
+                            elderName: elderName,
+                          ),
+                        ],
                       ],
-                    ],
-                  ),
-                  MedicationList(
-                    medications: repository.activeMedications,
-                    elderName: elderName,
-                    onAddMedication: _openForm,
-                  ),
-                ],
+                    ),
+                    MedicationList(
+                      medications: repository.activeMedications,
+                      elderName: elderName,
+                      onAddMedication: _openForm,
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
