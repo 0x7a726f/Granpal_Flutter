@@ -11,9 +11,21 @@ enum AlertType {
     'Possible fall · no response',
   ),
   possibleFallOk('possible_fall_ok', 'Possible fall', 'Possible fall'),
-  sosSent('sos_sent', 'SOS', 'SOS'),
+  sosSent('sos_sent', 'SOS', 'SOS alert'),
   sosCancelled('sos_cancelled', 'SOS cancelled', 'SOS cancelled'),
-  helpRequested('help_requested', 'Help requested', 'Help requested'),
+
+  /// A fall alert (no answer or "I need help") that Grandpa then cancelled
+  /// on E5a. Kept apart from [sosCancelled] so C10 still says it was a fall.
+  fallCancelled(
+    'fall_cancelled',
+    'Possible fall cancelled',
+    'Possible fall cancelled',
+  ),
+  helpRequested(
+    'help_requested',
+    'Possible fall',
+    'Possible fall · asked for help',
+  ),
   missedMedication(
     'missed_medication',
     'Missed medication',
@@ -27,7 +39,9 @@ enum AlertType {
   /// Compact label used in C10 history rows (e.g. "12:31 · Possible fall").
   final String historyLabel;
 
-  /// Detailed label used in C5 emergency screen (e.g. "Possible fall · no response").
+  /// Type label on the C5 Alert Banner and the caregiver banner (Figma 93:550:
+  /// "Possible fall · no response", "SOS alert", "Possible fall · asked for
+  /// help").
   final String bannerLabel;
 
   static AlertType fromStorageKey(String value) {

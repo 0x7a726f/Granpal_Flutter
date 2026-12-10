@@ -6,6 +6,9 @@ import '../models/models.dart';
 abstract final class GranPalDemoConstants {
   static const String emergencyNumber = '112';
 
+  /// Fixed "date added" (YYYYMMDD) of the demo medications.
+  static const int seedMedicationAddedDay = 20261201;
+
   /// E1: "Hold 2 seconds" before SOS dispatches.
   static const Duration sosHoldDuration = Duration(seconds: 2);
 
@@ -186,6 +189,7 @@ abstract final class GranPalSeedData {
         scheduledHour: 8,
         scheduledMinute: 0,
         frequency: MedicationFrequency.daily,
+        addedDay: GranPalDemoConstants.seedMedicationAddedDay,
         todayStatus: morningWasConfirmed
             ? MedicationStatus.confirmed
             : unconfirmedDoseStatus(now, 8, 0),
@@ -199,6 +203,7 @@ abstract final class GranPalSeedData {
         scheduledHour: 14,
         scheduledMinute: 0,
         frequency: MedicationFrequency.daily,
+        addedDay: GranPalDemoConstants.seedMedicationAddedDay,
         todayStatus: unconfirmedDoseStatus(now, 14, 0),
       ),
       Medication(
@@ -209,6 +214,7 @@ abstract final class GranPalSeedData {
         scheduledHour: 20,
         scheduledMinute: 0,
         frequency: MedicationFrequency.daily,
+        addedDay: GranPalDemoConstants.seedMedicationAddedDay,
         todayStatus: unconfirmedDoseStatus(now, 20, 0),
       ),
     ];

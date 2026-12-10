@@ -4,10 +4,12 @@ import '../../data/data.dart';
 import '../../theme/theme.dart';
 import '../../widgets/atoms/granpal_action_button.dart';
 import '../../widgets/molecules/caregiver_location_card.dart';
-import '../../widgets/molecules/caregiver_menu_row.dart';
+import '../../widgets/molecules/granpal_alert_banner.dart';
 import '../../widgets/molecules/granpal_info_card.dart';
+import '../../widgets/molecules/granpal_menu_row.dart';
 import '../../widgets/organisms/caregiver_bottom_navigation.dart';
 import '../../widgets/organisms/granpal_action_dialog.dart';
+import '../../widgets/organisms/granpal_menu_list.dart';
 import '../../widgets/organisms/granpal_top_app_bar.dart';
 import '../../widgets/organisms/medication_list.dart';
 import '../shared/contact_actions.dart';
@@ -58,7 +60,7 @@ class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
       context: context,
       builder: (_) => GranPalActionDialog<bool>(
         title: suggestion.title,
-        message: '${suggestion.shortReason}. A new time applies from tomorrow.',
+        message: suggestion.detailMessage,
         choices: [
           (label: 'Use ${suggestion.suggestedTimeLabel}', value: true),
           (label: 'Keep ${suggestion.currentTimeLabel}', value: false),
@@ -90,54 +92,64 @@ class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
     }
   }
 
-  Widget _locationPage(LocationSnapshot? location) => ListView(
-    padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
-    children: [
-      CaregiverLocationCard(location: location),
-      const SizedBox(height: GranPalSpacing.space16),
-      GranPalActionButton(
-        label: 'Get directions',
-        icon: Icons.directions_outlined,
-        onPressed: location == null
-            ? null
-            : () => openLocationDirections(context, location),
-      ),
-    ],
-  );
+  /// C2 Location (Figma 243:1092). The Map Card picture is a follow-up;
+  /// until then the place and update time sit in a card.
+  Widget _locationPage(String elderName, LocationSnapshot? location) =>
+      ListView(
+        padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
+        children: [
+          Text('$elderName’s location', style: GranPalTextStyles.headline),
+          const SizedBox(height: GranPalSpacing.space16),
+          CaregiverLocationCard(location: location, now: widget.repository.now),
+          const SizedBox(height: GranPalSpacing.space16),
+          GranPalActionButton(
+            label: 'Get directions',
+            icon: Icons.near_me_outlined,
+            onPressed: location == null
+                ? null
+                : () => openLocationDirections(context, location),
+          ),
+        ],
+      );
 
+  /// C6 More (Figma 243:1124): one Menu List with three rows.
   Widget _morePage(String elderName) => ListView(
     padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
     children: [
-      CaregiverMenuRow(
-        icon: Icons.people_outline,
-        title: 'Connected people',
-        subtitle: 'See caregivers and invitations',
-        onTap: () =>
-            _openPage(ConnectedPeopleScreen(repository: widget.repository)),
-      ),
-      const SizedBox(height: GranPalSpacing.space12),
-      CaregiverMenuRow(
-        icon: Icons.settings_outlined,
-        title: "$elderName's settings",
-        subtitle: 'Voice prompts and vibration',
-        onTap: () => _openPage(
-          CaregiverSettingsScreen(
-            repository: widget.repository,
-            page: CaregiverSettingsPage.elder,
+      const Text('More', style: GranPalTextStyles.headline),
+      const SizedBox(height: GranPalSpacing.space16),
+      GranPalMenuList(
+        rows: [
+          GranPalMenuRow(
+            icon: Icons.people_outline,
+            title: 'Connected people',
+            subtitle: 'Invite caregivers',
+            onTap: () =>
+                _openPage(ConnectedPeopleScreen(repository: widget.repository)),
           ),
-        ),
-      ),
-      const SizedBox(height: GranPalSpacing.space12),
-      CaregiverMenuRow(
-        icon: Icons.notifications_none,
-        title: 'Notifications',
-        subtitle: 'Caregiver alerts and reminders',
-        onTap: () => _openPage(
-          CaregiverSettingsScreen(
-            repository: widget.repository,
-            page: CaregiverSettingsPage.notifications,
+          GranPalMenuRow(
+            icon: Icons.settings_outlined,
+            title: '$elderName’s settings',
+            subtitle: 'Voice and vibration',
+            onTap: () => _openPage(
+              CaregiverSettingsScreen(
+                repository: widget.repository,
+                page: CaregiverSettingsPage.elder,
+              ),
+            ),
           ),
-        ),
+          GranPalMenuRow(
+            icon: Icons.notifications_none,
+            title: 'Notifications',
+            subtitle: 'Choose which alerts you get',
+            onTap: () => _openPage(
+              CaregiverSettingsScreen(
+                repository: widget.repository,
+                page: CaregiverSettingsPage.notifications,
+              ),
+            ),
+          ),
+        ],
       ),
     ],
   );
@@ -157,9 +169,12 @@ class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
       },
       child: Scaffold(
         appBar: GranPalTopAppBar(
-          title: _destination == CaregiverDestination.home
-              ? 'GranPal'
-              : _destination.label,
+          // Figma: the brand on Home and More (C1, C6), the tab name on
+          // Location and Medications (C2, C3).
+          title: switch (_destination) {
+            CaregiverDestination.home || CaregiverDestination.more => 'GranPal',
+            _ => _destination.label,
+          },
           onTitleLongPress: widget.onOpenDemoControls,
         ),
         bottomNavigationBar: CaregiverBottomNavigation(
@@ -182,9 +197,12 @@ class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
                     overline: activeAlert.type.bannerLabel,
                     title: activeAlert.title,
                     subtitle: activeAlert.subtitle,
-                    icon: Icons.warning_amber,
+                    icon: GranPalAlertBanner.iconFor(activeAlert.type),
                     tone: InfoCardTone.danger,
-                    trailing: const Icon(Icons.chevron_right),
+                    trailing: const Icon(
+                      Icons.chevron_right,
+                      color: GranPalColors.textSecondary,
+                    ),
                     onTap: () => _openEmergency(activeAlert),
                   ),
                 ),
@@ -200,7 +218,10 @@ class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
                         CaregiverAlertsScreen(repository: repository),
                       ),
                     ),
-                    _locationPage(repository.activeElder.lastKnownLocation),
+                    _locationPage(
+                      elderName,
+                      repository.activeElder.lastKnownLocation,
+                    ),
                     MedicationList(
                       medications: repository.activeMedications,
                       elderName: elderName,

@@ -4,11 +4,14 @@ import '../../data/data.dart';
 import '../../theme/theme.dart';
 import '../../widgets/atoms/granpal_action_button.dart';
 import '../../widgets/molecules/caregiver_location_card.dart';
+import '../../widgets/molecules/granpal_alert_banner.dart';
 import '../../widgets/molecules/granpal_info_card.dart';
 import '../../widgets/organisms/granpal_top_app_bar.dart';
+import '../../widgets/templates/granpal_actions_layout.dart';
 import '../shared/contact_actions.dart';
 
-/// C10 reads the same saved alerts as the dashboard and the elder SOS flow.
+/// C10 Alerts (Figma 243:1065). It reads the same saved alerts as the
+/// dashboard and the elder SOS flow, grouped by day, newest first.
 class CaregiverAlertsScreen extends StatelessWidget {
   const CaregiverAlertsScreen({super.key, required this.repository});
 
@@ -28,15 +31,32 @@ class CaregiverAlertsScreen extends StatelessWidget {
             final day = DateUtils.dateOnly(alert.timestamp.toLocal());
             (days[day] ??= []).add(alert);
           }
+          final elderName = repository.activeElder.name;
           return ListView(
             padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
             children: [
-              if (alerts.isEmpty) const Text('No alerts yet.'),
-              for (final (index, day) in days.values.indexed) ...[
-                if (index != 0) const SizedBox(height: GranPalSpacing.space16),
+              Text('$elderName’s alerts', style: GranPalTextStyles.headline),
+              const SizedBox(height: GranPalSpacing.space16),
+              Text(
+                'Falls, SOS and missed doses.',
+                style: GranPalTextStyles.bodyDefault.copyWith(
+                  color: GranPalColors.textSecondary,
+                ),
+              ),
+              if (alerts.isEmpty) ...[
+                const SizedBox(height: GranPalSpacing.space16),
+                const Text(
+                  'No alerts yet.',
+                  style: GranPalTextStyles.bodyDefault,
+                ),
+              ],
+              for (final day in days.values) ...[
+                const SizedBox(height: GranPalSpacing.space16),
                 Text(
-                  day.first.daySectionLabel(),
-                  style: GranPalTextStyles.overline,
+                  day.first.daySectionLabel(referenceTime: repository.now),
+                  style: GranPalTextStyles.overline.copyWith(
+                    color: GranPalColors.textSecondary,
+                  ),
                 ),
                 for (final alert in day) ...[
                   const SizedBox(height: GranPalSpacing.space8),
@@ -48,7 +68,7 @@ class CaregiverAlertsScreen extends StatelessWidget {
                       AlertTone.danger => Icons.warning_amber,
                       AlertTone.warning => Icons.medication_outlined,
                       AlertTone.success => Icons.check_circle_outline,
-                      AlertTone.neutral => Icons.notifications_none,
+                      AlertTone.neutral => Icons.close,
                     },
                     tone: switch (alert.tone) {
                       AlertTone.danger => InfoCardTone.danger,
@@ -57,7 +77,10 @@ class CaregiverAlertsScreen extends StatelessWidget {
                       AlertTone.neutral => InfoCardTone.neutral,
                     },
                     trailing: alert.tone == AlertTone.danger
-                        ? const Icon(Icons.chevron_right)
+                        ? const Icon(
+                            Icons.chevron_right,
+                            color: GranPalColors.textSecondary,
+                          )
                         : null,
                     onTap: alert.tone == AlertTone.danger
                         ? () => Navigator.of(context)
@@ -84,7 +107,12 @@ MaterialPageRoute<void> caregiverEmergencyRoute(
       _CaregiverEmergencyScreen(repository: repository, alertId: alertId),
 );
 
-/// C5 looks up the selected event by ID so older alerts keep their own location.
+/// C5 Emergency alert (Figma 243:1081). It looks the event up by ID, so an
+/// older alert keeps its own place and time.
+///
+/// An open or past fall/SOS shows the red Alert Banner and a red **Call
+/// Grandpa**. If Grandpa cancels while Maria is looking, the screen updates
+/// to the "False alarm" card and the call button turns green.
 class _CaregiverEmergencyScreen extends StatelessWidget {
   const _CaregiverEmergencyScreen({
     required this.repository,
@@ -111,32 +139,50 @@ class _CaregiverEmergencyScreen extends StatelessWidget {
           final elder = repository.activeElder;
           final phone = elder.phoneNumber;
           final location = alert.location;
-          return ListView(
-            padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
-            children: [
-              GranPalInfoCard(
-                overline: '${alert.formattedTime} · ${alert.type.bannerLabel}',
-                title: alert.title,
-                subtitle: alert.detailText ?? alert.subtitle,
-                icon: Icons.warning_amber,
-                tone: alert.tone == AlertTone.danger
-                    ? InfoCardTone.danger
-                    : InfoCardTone.neutral,
+          final danger = alert.tone == AlertTone.danger;
+          return GranPalActionsLayout(
+            contentGap: GranPalSpacing.space16,
+            content: [
+              if (danger)
+                GranPalAlertBanner.forAlert(alert)
+              else
+                GranPalInfoCard(
+                  overline: alert.historyHeader,
+                  title: alert.title,
+                  subtitle: alert.subtitle,
+                  icon: Icons.close,
+                ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Last known location',
+                    style: GranPalTextStyles.overline.copyWith(
+                      color: GranPalColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: GranPalSpacing.space8),
+                  CaregiverLocationCard(
+                    location: location,
+                    now: repository.now,
+                  ),
+                ],
               ),
-              const SizedBox(height: GranPalSpacing.space16),
-              CaregiverLocationCard(location: location),
-              const SizedBox(height: GranPalSpacing.space24),
+            ],
+            actions: [
               GranPalActionButton(
                 label: 'Call ${elder.name}',
                 icon: Icons.call_outlined,
+                style: danger
+                    ? ActionButtonStyle.emergency
+                    : ActionButtonStyle.primary,
                 onPressed: phone == null
                     ? null
                     : () => openContactDialer(context, elder.name, phone),
               ),
-              const SizedBox(height: GranPalSpacing.space8),
               GranPalActionButton(
                 label: 'Get directions',
-                icon: Icons.directions_outlined,
+                icon: Icons.near_me_outlined,
                 style: ActionButtonStyle.secondary,
                 onPressed: location == null
                     ? null

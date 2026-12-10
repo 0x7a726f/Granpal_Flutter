@@ -11,6 +11,10 @@ Long-press the app bar title to open **Demo Controls**. Choose **Switch role (ke
 2. Switch to elder. In **Demo Controls**, choose **Trigger medication reminder** and select the medication you just added.
 3. Tap **I've taken it**, switch back to caregiver, and open **Medications** to see **Confirmed**.
 
+Grandpa may also confirm a dose a little early. On E1, **Open reminder** for a dose that is not due yet shows **Your next medication** and **Not due yet**. **I've taken it** confirms it; **Remind me at 14:00** closes the reminder and changes nothing, so Maria still sees **Upcoming**. Once the dose time passes, Maria sees **Pending · waiting for Grandpa** even if nothing else happened.
+
+A **Weekly** medication repeats on the weekday it was added. Its card reads "1 tablet · Weekly on Thursday", and on other days it is left out of today's schedule, E1 and the reminders.
+
 ## Elder safety demo
 
 1. As Grandpa, hold **SOS** for two seconds. The circle darkens and says **Keep holding**; a short tap or early release leaves you on the elder home. A screen reader or keyboard opens a confirmation instead ("Send SOS to Maria and Nikos?").
@@ -19,6 +23,14 @@ Long-press the app bar title to open **Demo Controls**. Choose **Switch role (ke
 4. Choose **Cancel – I'm fine**, then **No, keep the alert** to leave it active or **Yes, I'm fine** to save it as a false alarm and return home.
 
 Only one emergency is open at a time: a fall, a new SOS or the caregiver demo alert while an alert is open shows that same alert. On the medication reminder, the **Listening…** bar offers **I've taken it** and **Later** by simulated voice.
+
+## Caregiver demo
+
+1. As Maria, the **Care dashboard** shows Grandpa's card. Tap it to open the list of people: only Grandpa can be chosen; Grandma and Aunt Eleni are faded. **Add a person** creates a pending invitation and copies its link.
+2. Tap the location card to open **Location**. **Get directions** opens Google Maps. **Call Grandpa** opens the Android dialer.
+3. **View alerts** lists alerts by day. The red fall card opens **Emergency alert**; Back returns to the dashboard. While an alert is open, a red card at the top of every caregiver tab opens it too. If Grandpa cancels it, the screen changes to **False alarm** at once. Only Grandpa can close an alert (decision of 10 Dec).
+4. On **Medications**, the suggestion card opens **Move Vitamin D to 14:30?**. **Use 14:30** changes the time from tomorrow; **Keep 14:00** keeps it. The card shows "From tomorrow: 14:30" or "Reminder stays at 14:00" for the rest of that day. A new suggestion can come later, from doses confirmed after the answer.
+5. **More** opens **Connected people** (invite a caregiver), **Grandpa's settings** and **Notifications**. **Save changes** saves; Back without saving keeps the old settings. Fall and SOS alerts cannot be turned off.
 
 ---
 
@@ -128,6 +140,20 @@ flutter build apk --release
 - **Simulations are labelled.** The 112 button says **Call 112 (simulation)** and the delivery card says "Notified · simulated". Figma says **Call 112** and "Notified".
 - **Who is alerted on E2.** Under the countdown, E2 adds "If you do not answer, we will alert Maria and Nikos." Figma shows only the countdown.
 - **Accessible SOS.** A screen reader or keyboard can activate SOS through a confirmation dialog, because a two-second hold is hard with those tools. Figma has only the hold.
+- **Open reminder on E1.** E1 adds an **Open reminder** button under the next-medication card. In Figma, E4 opens by itself at the dose time; the app will do that with a notification in Stage 10 and keeps the button for the demo.
+- **Early doses.** A dose that is not due yet opens E4 as **Your next medication** / **Not due yet** with **Remind me at 14:00**, so Grandpa can confirm it early without the dose showing Pending before its time. Figma has only the due state.
+- **Dose cards on C1 and C3.** Every card shows the dose and frequency ("1 tablet · Daily") with today's status in a Status Badge below. Figma shows the status as text, and the dose and frequency only on a newly added card.
+- **Weekly day.** A Weekly card names its day ("Weekly on Thursday"). Figma has no Weekly example.
+- **Read this screen aloud on S0.** Shown but disabled until text-to-speech is added in Stage 10.
+- **Buttons at large font sizes.** At Android font sizes above 130 %, or on screens less than 600 dp tall, the bottom buttons of S0, E2, E4, E5 and the call screen scroll with the content instead of staying fixed. Fixed buttons would cover half the screen. E1 always scrolls as one page, so extra buttons (such as **View active SOS**) never hide the SOS circle. When everything fits, all screens look as in Figma.
+- **No map yet on C1, C2 and C5.** The place and its update time are shown in a card. Figma's map picture (Map Card) will be added later; **Get directions** already opens the real Google Maps.
+- **Alert card on every caregiver tab.** While an alert is open, a red card above the tabs opens **Emergency alert**. Figma has no such card; in Stage 10 a notification will also open it.
+- **Emergency alert after a cancel.** If Grandpa cancels, C5 shows the **False alarm** card and **Call Grandpa** turns from red to green. Figma shows only the open alert.
+- **Cancelled fall in Alerts.** A fall alert that Grandpa cancels reads "Possible fall cancelled" in C10. Figma only has "SOS cancelled", which would hide that it was a fall.
+- **SOS explanation.** C5 says "Held the SOS button for 2 seconds." as in Figma, also when SOS was sent from the screen-reader confirmation.
+- **Reminder suggestion wording.** C3a says Grandpa confirmed the dose around 14:30 "all week" only with seven or more days of data; otherwise it names the number of days ("on 3 days").
+- **Dashboard buttons.** **View alerts** and **Call Grandpa** sit side by side as in Figma. On a phone a little narrower than Figma's 412 dp frame (our 411 dp test phone), "Call Grandpa" would wrap, so both buttons use Material 3's 16 dp padding before the icon instead of 24 dp. With large text they stack.
+- **Menu Row spacing.** Title and subtitle are 4 dp apart instead of Figma's 8 dp, which does not fit Figma's own 80 dp row.
 - **Time picker.** It opens in 24-hour typing mode with neither box highlighted. Figma highlights Hour from the start; Flutter's picker highlights it only after a tap. Its small clock icon is Material's outline clock, while Figma shows a filled one.
 
 ### Demo Video *(Optional, ≤ 3 min)*

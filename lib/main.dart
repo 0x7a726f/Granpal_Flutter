@@ -121,7 +121,8 @@ class _GranPalAppState extends State<GranPalApp> {
             _repository.unconfirmedMedications,
           );
           if (medication != null && context.mounted) {
-            await _openMedicationReminder(context, medication);
+            // The demo trigger stands for the reminder going off now.
+            await _openMedicationReminder(context, medication, isDue: true);
           }
         case DemoAction.caregiverAlert:
           await _repository.triggerSos(initialStatus: DeliveryStatus.delivered);
@@ -219,17 +220,25 @@ class _GranPalAppState extends State<GranPalApp> {
       ? _repository.activeCaregiversSummary
       : null;
 
+  /// E4. From E1 a dose that is not due yet opens as an early reminder:
+  /// Grandpa may confirm it now, and "Remind me at 14:00" saves nothing, so
+  /// the caregiver keeps seeing Upcoming instead of Pending.
   Future<void> _openMedicationReminder(
     BuildContext context,
-    Medication medication,
-  ) async {
+    Medication medication, {
+    bool? isDue,
+  }) async {
     if (ModalRoute.isCurrentOf(context) != true) return;
+    final due = isDue ?? medication.isDueAt(_repository.now);
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => MedicationReminderScreen(
           medication: medication,
+          isDue: due,
           onConfirm: () => _repository.confirmDose(medication.id),
-          onLater: () => _repository.snoozeMedication(medication.id),
+          onLater: due
+              ? () => _repository.snoozeMedication(medication.id)
+              : () async {},
         ),
       ),
     );

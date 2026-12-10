@@ -23,6 +23,7 @@ class GranPalActionButton extends StatelessWidget {
     this.size = ActionButtonSize.standard,
     this.icon,
     this.fullWidth = true,
+    this.compact = false,
   });
 
   /// Button text, in sentence case ("Save medication").
@@ -43,12 +44,17 @@ class GranPalActionButton extends StatelessWidget {
   /// Whether the button fills the available width (default, as in Figma).
   final bool fullWidth;
 
+  /// 16 dp instead of 24 dp before the icon, so two buttons fit side by
+  /// side on a narrow phone (see [GranPalButtonStyles.compactPadding]).
+  final bool compact;
+
   @override
   Widget build(BuildContext context) {
     final ButtonStyle buttonStyle = GranPalButtonStyles.actionButton(
       style,
       size: size,
       fullWidth: fullWidth,
+      compact: compact,
     );
     final Widget text = Text(label, textAlign: TextAlign.center);
     final Widget? leading = icon == null ? null : Icon(icon);

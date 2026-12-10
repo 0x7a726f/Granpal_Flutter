@@ -248,6 +248,74 @@ void main() {
     );
   });
 
+  group('F14 answer lasts one day (review fix B2, B3)', () {
+    test(
+      'Keep shows its note on that day only, then only new late doses count',
+      () async {
+        var now = DateTime(2026, 12, 9, 14, 5);
+        final repo = GranPalRepository(
+          InMemoryGranPalDatabase(),
+          clock: () => now,
+        );
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        Medication vitaminD() => repo.activeMedications.singleWhere(
+          (med) => med.id == 'med_vitamin_d',
+        );
+
+        await repo.dismissReminderSuggestion('med_vitamin_d');
+        expect(vitaminD().suggestionOutcomeNote, 'Reminder stays at 14:00');
+        expect(repo.reminderSuggestions, isEmpty);
+
+        // Next day: the note is gone and the old late doses no longer count.
+        now = DateTime(2026, 12, 10, 9);
+        await repo.refreshForNewDay();
+        expect(vitaminD().suggestionOutcomeNote, isNull);
+        expect(vitaminD().suggestionDecision, ReminderSuggestionDecision.none);
+        expect(repo.reminderSuggestions, isEmpty);
+
+        // Three more late days after the answer bring a new suggestion.
+        for (final day in [10, 11, 12]) {
+          now = DateTime(2026, 12, day, 9);
+          await repo.refreshForNewDay();
+          now = DateTime(2026, 12, day, 14, 30);
+          await repo.confirmDose('med_vitamin_d');
+          if (day < 12) expect(repo.reminderSuggestions, isEmpty);
+        }
+        final suggestion = repo.reminderSuggestions.single;
+        expect(suggestion.suggestedTimeLabel, '14:30');
+        expect(suggestion.sampleCount, 3);
+        expect(
+          suggestion.detailMessage,
+          'Grandpa has confirmed Vitamin D around 14:30 on 3 days. '
+          'From tomorrow, GranPal will remind him at 14:30.',
+        );
+      },
+    );
+
+    test('Use 14:30 does not suggest again from doses before it', () async {
+      var now = DateTime(2026, 12, 9, 14, 5);
+      final repo = GranPalRepository(
+        InMemoryGranPalDatabase(),
+        clock: () => now,
+      );
+      addTearDown(repo.dispose);
+      await repo.initialize();
+      await repo.acceptReminderSuggestion(repo.reminderSuggestions.single);
+
+      now = DateTime(2026, 12, 10, 9);
+      await repo.refreshForNewDay();
+      final vitaminD = repo.activeMedications.singleWhere(
+        (med) => med.id == 'med_vitamin_d',
+      );
+      expect(vitaminD.formattedTime, '14:30');
+      expect(vitaminD.suggestionDecision, ReminderSuggestionDecision.none);
+      // The doses that led to 14:30 were 30 min late against 14:00; they
+      // must not now suggest 15:00.
+      expect(repo.reminderSuggestions, isEmpty);
+    });
+  });
+
   group('Medication flow & F14 adaptive reminder timing', () {
     test(
       'F14 samples distinct days and early responses reduce the average delay',

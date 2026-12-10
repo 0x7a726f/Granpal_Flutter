@@ -74,6 +74,17 @@ abstract final class GranPalButtonStyles {
     vertical: GranPalSpacing.space8,
   );
 
+  /// Padding of a compact Action Button with a leading icon: Material 3's
+  /// 16 dp before the icon and 24 dp after the label. Used only where two
+  /// buttons share a row and the 24 dp padding would wrap a label (C1).
+  static const EdgeInsetsDirectional compactPadding =
+      EdgeInsetsDirectional.fromSTEB(
+        GranPalSpacing.space16,
+        GranPalSpacing.space8,
+        GranPalSpacing.space24,
+        GranPalSpacing.space8,
+      );
+
   /// Corner radius while the button is pressed.
   static const double pressedRadius = GranPalRadii.radius16;
 
@@ -133,6 +144,7 @@ abstract final class GranPalButtonStyles {
     ActionButtonStyle style, {
     ActionButtonSize size = ActionButtonSize.standard,
     bool fullWidth = true,
+    bool compact = false,
   }) {
     final ActionButtonColors colors = colorsFor(style);
 
@@ -190,7 +202,9 @@ abstract final class GranPalButtonStyles {
       elevation: const WidgetStatePropertyAll<double>(0),
       shadowColor: const WidgetStatePropertyAll<Color>(Colors.transparent),
       surfaceTintColor: const WidgetStatePropertyAll<Color>(Colors.transparent),
-      padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(padding),
+      padding: WidgetStatePropertyAll<EdgeInsetsGeometry>(
+        compact ? compactPadding : padding,
+      ),
       minimumSize: WidgetStatePropertyAll<Size>(
         Size(fullWidth ? double.infinity : 64, size.height),
       ),

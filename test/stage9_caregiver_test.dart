@@ -2,7 +2,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:granpal/data/data.dart';
 import 'package:granpal/main.dart';
-import 'package:granpal/widgets/molecules/caregiver_menu_row.dart';
+import 'package:granpal/theme/theme.dart';
+import 'package:granpal/widgets/molecules/granpal_menu_row.dart';
+import 'package:granpal/widgets/molecules/granpal_selection_option.dart';
 import 'package:material_ui/material_ui.dart';
 
 Future<void> _launchCaregiver(
@@ -49,25 +51,33 @@ void main() {
       );
       await _launchCaregiver(tester, db, DateTime.now());
       await _tap(tester, 'Grandpa');
+      // C1a: only Grandpa can be chosen; the others are shown faded.
+      for (final label in [
+        'Grandma · Unavailable',
+        'Aunt Eleni · Unavailable',
+      ]) {
+        final option = find.widgetWithText(GranPalSelectionOption, label);
+        expect(tester.widget<GranPalSelectionOption>(option).onTap, isNull);
+        expect(
+          find.ancestor(of: option, matching: find.byType(Opacity)),
+          findsOneWidget,
+        );
+      }
       expect(
         tester
-            .widget<ListTile>(find.widgetWithText(ListTile, 'Grandma'))
-            .enabled,
-        isFalse,
-      );
-      expect(
-        tester
-            .widget<ListTile>(find.widgetWithText(ListTile, 'Aunt Eleni'))
-            .enabled,
-        isFalse,
-      );
-      expect(
-        tester
-            .widget<ListTile>(find.widgetWithText(ListTile, 'Grandpa'))
+            .widget<GranPalSelectionOption>(
+              find.widgetWithText(GranPalSelectionOption, 'Grandpa'),
+            )
             .selected,
         isTrue,
       );
       await _tap(tester, 'Add a person');
+      expect(
+        find.text('Connect another older adult you look after.'),
+        findsOneWidget,
+      );
+      expect(find.text('Their relationship to you'), findsOneWidget);
+      expect(find.text('Share an invitation'), findsOneWidget);
       await _tap(tester, 'Create invitation');
       expect(find.text('Enter a name'), findsOneWidget);
       expect(find.text('Enter a relationship'), findsOneWidget);
@@ -101,13 +111,16 @@ void main() {
 
       await _tab(tester, 'More');
       expect(
-        tester.getSize(find.byType(CaregiverMenuRow).first).height,
-        greaterThanOrEqualTo(80),
+        tester.getSize(find.byType(GranPalMenuRow).first).height,
+        GranPalMenuRow.height,
       );
       await _tap(tester, 'Connected people');
+      expect(find.text('People connected to Grandpa.'), findsOneWidget);
+      expect(find.text('Sharing care with Maria and Nikos'), findsOneWidget);
       expect(find.text('Maria · You'), findsOneWidget);
       expect(find.text('Nikos'), findsOneWidget);
       await _tap(tester, 'Invite caregiver');
+      expect(find.text('Relationship to Grandpa'), findsOneWidget);
       await tester.enterText(find.byType(TextField).first, 'Eleni');
       await tester.enterText(find.byType(TextField).last, 'Granddaughter');
       await _tap(tester, 'Create invitation');
@@ -165,7 +178,9 @@ void main() {
         messenger.setMockMethodCallHandler(mapsChannel, null);
       });
       await _launchCaregiver(tester, db, now);
-      await _tap(tester, 'View location');
+      // The C1 location card opens the Location tab (C2).
+      await _tap(tester, 'New shared location');
+      expect(find.text('Grandpa’s location'), findsOneWidget);
       expect(find.text('New shared location'), findsOneWidget);
       await _tap(tester, 'Get directions');
       expect(directions.single.method, 'directions');
@@ -177,12 +192,19 @@ void main() {
 
       await _tab(tester, 'Home');
       await _tap(tester, 'View alerts');
+      expect(find.text('Grandpa’s alerts'), findsOneWidget);
+      expect(find.text('Falls, SOS and missed doses.'), findsOneWidget);
       expect(find.text('TODAY'), findsOneWidget);
       expect(find.text('YESTERDAY'), findsOneWidget);
       expect(find.text('False alarm'), findsOneWidget);
       expect(find.text('Evening medication'), findsOneWidget);
       await _tap(tester, 'Grandpa needs help');
       expect(find.text('Emergency alert'), findsOneWidget);
+      expect(find.text('Possible fall · no response'), findsOneWidget);
+      expect(
+        find.text('No answer to the safety check within 20 seconds.'),
+        findsOneWidget,
+      );
       expect(find.text(fall.location!.label), findsOneWidget);
       await _tap(tester, 'Call Grandpa');
       expect(calls.single.method, 'dial');
@@ -205,19 +227,34 @@ void main() {
       final db = InMemoryGranPalDatabase();
       await _launchCaregiver(tester, db, DateTime.now());
       await _tab(tester, 'More');
-      await _tap(tester, "Grandpa's settings");
+      await _tap(tester, 'Grandpa’s settings');
+      expect(
+        find.text('Adjust the experience on Grandpa’s phone.'),
+        findsOneWidget,
+      );
       await _tap(tester, 'Voice prompts');
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect((await db.getSettings()).voicePromptsEnabled, isTrue);
 
-      await _tap(tester, "Grandpa's settings");
+      await _tap(tester, 'Grandpa’s settings');
       await _tap(tester, 'Voice prompts');
       await _tap(tester, 'Vibration');
       await _tap(tester, 'Save changes');
       await _tap(tester, 'Notifications');
       expect(find.text('Always on for safety'), findsNWidgets(2));
-      expect(find.byType(SwitchListTile), findsNWidgets(2));
+      // Fall and SOS show a disabled Switch that stays on.
+      final switches = tester.widgetList<Switch>(find.byType(Switch)).toList();
+      expect(switches, hasLength(4));
+      expect(switches.take(2).map((s) => (s.value, s.onChanged)), [
+        (true, null),
+        (true, null),
+      ]);
+      await _tap(tester, 'Fall alerts');
+      expect(
+        tester.widgetList<Switch>(find.byType(Switch)).first.value,
+        isTrue,
+      );
       await _tap(tester, 'Missed medication');
       await _tap(tester, 'Reminder suggestions');
       await _tap(tester, 'Save changes');
@@ -270,4 +307,148 @@ void main() {
       },
     );
   }
+
+  group('Stage 9 review fixes', () {
+    final now = DateTime(2026, 12, 10, 14, 5);
+
+    testWidgets('C1 follows Figma and reads times from the app clock', (
+      tester,
+    ) async {
+      final db = InMemoryGranPalDatabase();
+      await db.initialize(referenceTime: now);
+      final elder = (await db.getPeople()).singleWhere(
+        (person) => person.id == 'grandpa',
+      );
+      await db.upsertPerson(
+        elder.copyWith(
+          lastKnownLocation: LocationSnapshot(
+            label: 'Near Syntagma, Athens',
+            latitude: 37.97,
+            longitude: 23.73,
+            updatedAt: now.subtract(const Duration(minutes: 5)),
+          ),
+        ),
+      );
+      await _launchCaregiver(tester, db, now);
+
+      expect(find.text('Care dashboard'), findsOneWidget);
+      expect(find.text('Latest location'), findsOneWidget);
+      // B4: "5 min ago" uses the app clock, not the phone's clock.
+      expect(find.text('Connected · Updated 5 min ago'), findsOneWidget);
+      expect(find.text('Updated 5 min ago'), findsOneWidget);
+      expect(find.text('View location'), findsNothing);
+      // View alerts and Call Grandpa never wrap their labels. The test font
+      // is wider than Inter, so at 412 dp they stack here...
+      double lineHeight(String label) =>
+          tester.getSize(find.text(label)).height;
+      expect(lineHeight('Call Grandpa'), lineHeight('View alerts'));
+      expect(lineHeight('Call Grandpa'), lessThanOrEqualTo(24));
+      // ...and with room to spare they sit side by side, as in Figma.
+      await tester.binding.setSurfaceSize(const Size(700, 917));
+      await tester.pumpAndSettle();
+      final alerts = tester.getRect(find.text('View alerts'));
+      final call = tester.getRect(find.text('Call Grandpa'));
+      expect(alerts.center.dy, closeTo(call.center.dy, 1));
+      expect(alerts.left, lessThan(call.left));
+      await tester.binding.setSurfaceSize(const Size(412, 917));
+      await tester.pumpAndSettle();
+
+      await _tab(tester, 'More');
+      expect(find.text('More'), findsWidgets);
+      expect(find.text('Invite caregivers'), findsOneWidget);
+      expect(find.text('Voice and vibration'), findsOneWidget);
+      expect(find.text('Choose which alerts you get'), findsOneWidget);
+    });
+
+    testWidgets('C5 shows the Figma banner and follows a cancel live', (
+      tester,
+    ) async {
+      final db = InMemoryGranPalDatabase();
+      final repository = GranPalRepository(db, clock: () => now);
+      await repository.initialize();
+      final sos = await repository.triggerSos(
+        initialStatus: DeliveryStatus.delivered,
+      );
+      await _launchCaregiver(tester, db, now);
+
+      expect(find.text('SOS alert'), findsOneWidget);
+      await _tap(tester, 'Grandpa needs help');
+      expect(find.text('Held the SOS button for 2 seconds.'), findsOneWidget);
+      expect(find.text(sos.formattedTime), findsOneWidget);
+      expect(find.text('Last known location'), findsOneWidget);
+      FilledButton callButton() => tester.widget<FilledButton>(
+        find.ancestor(
+          of: find.text('Call Grandpa'),
+          matching: find.byWidgetPredicate((w) => w is FilledButton),
+        ),
+      );
+      final red = callButton().style!.backgroundColor!.resolve({});
+      expect(red, GranPalColors.emergency);
+    });
+
+    test('compact Action Buttons use 16 dp before the icon', () {
+      EdgeInsetsGeometry? paddingOf(bool compact) =>
+          GranPalButtonStyles.actionButton(
+            ActionButtonStyle.primary,
+            compact: compact,
+          ).padding!.resolve({});
+      expect(paddingOf(false), GranPalButtonStyles.padding);
+      expect(
+        paddingOf(true),
+        const EdgeInsetsDirectional.fromSTEB(16, 8, 24, 8),
+      );
+    });
+
+    test('a cancelled fall stays a fall in C10 (B1)', () async {
+      final repository = GranPalRepository(
+        InMemoryGranPalDatabase(),
+        clock: () => now,
+      );
+      await repository.initialize();
+      final fall = await repository.triggerSos(
+        type: AlertType.possibleFallNoResponse,
+      );
+      await repository.cancelActiveSos();
+      final cancelled = repository.activeElderAlerts.singleWhere(
+        (alert) => alert.id == fall.id,
+      );
+      expect(cancelled.type, AlertType.fallCancelled);
+      expect(cancelled.historyHeader, endsWith('· Possible fall cancelled'));
+      expect(cancelled.title, 'False alarm');
+
+      final sos = await repository.triggerSos();
+      await repository.cancelActiveSos();
+      expect(
+        repository.activeElderAlerts
+            .singleWhere((alert) => alert.id == sos.id)
+            .type,
+        AlertType.sosCancelled,
+      );
+    });
+
+    test('Alert Banner texts match the three Figma variants', () async {
+      final repository = GranPalRepository(
+        InMemoryGranPalDatabase(),
+        clock: () => now,
+      );
+      await repository.initialize();
+      final expected = {
+        AlertType.possibleFallNoResponse: (
+          'Possible fall · no response',
+          'No answer to the safety check within 20 seconds.',
+        ),
+        AlertType.sosSent: ('SOS alert', 'Held the SOS button for 2 seconds.'),
+        AlertType.helpRequested: (
+          'Possible fall · asked for help',
+          'Answered “I need help” after a possible fall.',
+        ),
+      };
+      for (final MapEntry(key: type, value: (label, detail))
+          in expected.entries) {
+        final alert = await repository.triggerSos(type: type);
+        expect((alert.type.bannerLabel, alert.detailText), (label, detail));
+        await repository.cancelActiveSos();
+      }
+    });
+  });
 }

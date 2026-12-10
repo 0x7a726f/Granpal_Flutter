@@ -103,7 +103,10 @@ void main() {
     await moved.up();
     await tester.pumpAndSettle();
 
-    expect(find.text('Hello, Grandpa'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
+      findsOneWidget,
+    );
     expect(find.text('SOS sent'), findsNothing);
     expect(
       (await database.getAlerts()).where((alert) => alert.isActive),
@@ -169,7 +172,10 @@ void main() {
       await _tap(tester, "Yes, I'm fine");
       await tester.pump(const Duration(seconds: 5));
 
-      expect(find.text('Hello, Grandpa'), findsOneWidget);
+      expect(
+        find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
+        findsOneWidget,
+      );
       final alerts = await database.getAlerts();
       expect(alerts.where((alert) => alert.isActive), isEmpty);
       final cancelled = alerts.singleWhere((alert) => alert.id == started.id);
@@ -200,7 +206,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 20));
 
-    expect(find.text('Hello, Grandpa'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
+      findsOneWidget,
+    );
     final alerts = await database.getAlerts();
     expect(alerts.where((alert) => alert.isActive), isEmpty);
     expect(
@@ -250,7 +259,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Hello, Grandpa'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
+      findsOneWidget,
+    );
     final medication = (await database.getMedications()).singleWhere(
       (item) => item.id == 'med_vitamin_d',
     );
@@ -279,9 +291,13 @@ void main() {
     final cancelled = (await database.getAlerts()).singleWhere(
       (alert) => alert.id == started.id,
     );
-    expect(cancelled.type, AlertType.sosCancelled);
+    // It started as a fall ("I need help"), so C10 still calls it a fall.
+    expect(cancelled.type, AlertType.fallCancelled);
     expect(cancelled.isActive, isFalse);
-    expect(find.text('Hello, Grandpa'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a fall during an active SOS reuses the open alert', (
@@ -300,7 +316,10 @@ void main() {
 
     await _tap(tester, 'Cancel – I’m fine');
     await _tap(tester, "Yes, I'm fine");
-    expect(find.text('Hello, Grandpa'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
+      findsOneWidget,
+    );
     expect(find.text('View active SOS'), findsNothing);
     expect(
       (await database.getAlerts()).where((alert) => alert.isActive),
@@ -316,7 +335,10 @@ void main() {
     expect(find.byType(BackButton), findsNothing);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('Hello, Grandpa'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
+      findsOneWidget,
+    );
 
     await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
@@ -444,6 +466,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Send SOS to Maria and Nikos?'), findsOneWidget);
     await _tap(tester, 'Go back');
-    expect(find.text('Hello, Grandpa'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
+      findsOneWidget,
+    );
   });
 }

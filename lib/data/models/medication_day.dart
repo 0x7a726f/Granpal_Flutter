@@ -21,6 +21,10 @@ Medication rollMedicationToDay(Medication medication, DateTime now) {
       medication.nextDayScheduledHour != null &&
       medication.nextDayScheduledMinute != null &&
       (effectiveDay == null || effectiveDay <= medicationDayKey(now));
+  final decisionDay = medication.suggestionDecisionDay;
+  final answeredBeforeToday =
+      medication.suggestionDecision != ReminderSuggestionDecision.none &&
+      (decisionDay == null || decisionDay < medicationDayKey(now));
   final hour = applySchedule
       ? medication.nextDayScheduledHour!
       : medication.scheduledHour;
@@ -31,11 +35,17 @@ Medication rollMedicationToDay(Medication medication, DateTime now) {
   return medication.copyWith(
     scheduledHour: hour,
     scheduledMinute: minute,
-    todayStatus: medication.frequency == MedicationFrequency.daily
+    // A Weekly medication is due only on its weekday; other days it is not
+    // in today's schedule at all (see GranPalRepository.activeMedications).
+    todayStatus: medication.isScheduledOn(now)
         ? unconfirmedDoseStatus(now, hour, minute)
         : MedicationStatus.upcoming,
     clearTodayConfirmedAt: true,
     clearNextDaySchedule: applySchedule,
     clearSnoozedUntil: true,
+    // The C3 note about the caregiver's F14 answer lasts for that day only.
+    suggestionDecision: answeredBeforeToday
+        ? ReminderSuggestionDecision.none
+        : medication.suggestionDecision,
   );
 }

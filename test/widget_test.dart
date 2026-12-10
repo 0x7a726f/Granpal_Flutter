@@ -14,7 +14,7 @@ void main() {
     await tester.pumpWidget(const GranPalApp());
     await tester.pumpAndSettle();
 
-    expect(find.text('Choose your role'), findsOneWidget);
+    expect(find.text('Welcome!'), findsOneWidget);
     expect(find.text(AppRole.elder.label), findsOneWidget);
     expect(find.text(AppRole.caregiver.label), findsOneWidget);
     expect(find.text('GranPal · Design system'), findsNothing);
@@ -38,7 +38,7 @@ void main() {
       expect(find.text('Grandpa'), findsOneWidget);
       final navigator = tester.state<NavigatorState>(find.byType(Navigator));
       expect(navigator.canPop(), isFalse);
-      expect(find.text('Choose your role'), findsNothing);
+      expect(find.text('Welcome!'), findsNothing);
 
       await tester.tap(
         find.widgetWithText(NavigationDestination, 'Medications'),
@@ -96,7 +96,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Switch role (keep data)'));
       await tester.pumpAndSettle();
-      expect(find.text('Choose your role'), findsOneWidget);
+      expect(find.text('Welcome!'), findsOneWidget);
 
       await tester.tap(find.text(AppRole.caregiver.label));
       await tester.pumpAndSettle();

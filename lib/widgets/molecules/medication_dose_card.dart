@@ -1,8 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/models/medication.dart';
+import '../atoms/granpal_status_badge.dart';
 import 'granpal_info_card.dart';
 
+/// One dose on C1 and C3. Figma's newly added card (243:1324) shows
+/// "1 tablet · Daily"; the app shows it on every card and keeps today's
+/// status in a Status Badge below, so both are always visible.
 class MedicationDoseCard extends StatelessWidget {
   const MedicationDoseCard({
     super.key,
@@ -15,17 +19,27 @@ class MedicationDoseCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (tone, icon) = switch (medication.todayStatus) {
+    final (tone, icon, badge) = switch (medication.todayStatus) {
       MedicationStatus.confirmed => (
         InfoCardTone.success,
         Icons.check_circle_outline,
+        StatusBadgeTone.success,
       ),
-      MedicationStatus.pending => (InfoCardTone.warning, Icons.schedule),
+      MedicationStatus.pending => (
+        InfoCardTone.warning,
+        Icons.schedule,
+        StatusBadgeTone.warning,
+      ),
       MedicationStatus.upcoming => (
         InfoCardTone.neutral,
         Icons.medication_outlined,
+        StatusBadgeTone.neutral,
       ),
-      MedicationStatus.missed => (InfoCardTone.danger, Icons.error_outline),
+      MedicationStatus.missed => (
+        InfoCardTone.danger,
+        Icons.error_outline,
+        StatusBadgeTone.danger,
+      ),
     };
     final status = medication.todayStatus.labelFor(elderName);
     final outcome = medication.suggestionOutcomeNote;
@@ -33,9 +47,15 @@ class MedicationDoseCard extends StatelessWidget {
     return GranPalInfoCard(
       overline: '${medication.formattedTime} · Scheduled dose',
       title: medication.name,
-      subtitle: outcome == null ? status : '$status\n$outcome',
+      subtitle: outcome == null
+          ? medication.dosageAndFrequency
+          : '${medication.dosageAndFrequency}\n$outcome',
       icon: icon,
       tone: tone,
+      footer: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: GranPalStatusBadge(label: status, tone: badge),
+      ),
     );
   }
 }

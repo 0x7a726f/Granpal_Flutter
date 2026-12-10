@@ -5,15 +5,20 @@ import '../../widgets/organisms/elder_medication_reminder.dart';
 import '../../widgets/organisms/granpal_action_dialog.dart';
 import '../../widgets/organisms/granpal_top_app_bar.dart';
 
+/// E4 medication reminder (Figma 182:6726).
 class MedicationReminderScreen extends StatefulWidget {
   const MedicationReminderScreen({
     super.key,
     required this.medication,
     required this.onConfirm,
     required this.onLater,
+    this.isDue = true,
   });
 
   final Medication medication;
+
+  /// False when Grandpa opens a dose before its time (early confirmation).
+  final bool isDue;
   final Future<void> Function() onConfirm;
   final Future<void> Function() onLater;
 
@@ -67,11 +72,13 @@ class _MedicationReminderScreenState extends State<MedicationReminderScreen> {
     return PopScope(
       canPop: !_isSaving,
       child: Scaffold(
-        appBar: const GranPalTopAppBar.subpage(title: 'Medication reminder'),
+        // Figma E4 has no Back arrow; Android Back still closes it.
+        appBar: const GranPalTopAppBar(title: 'Medication reminder'),
         body: SafeArea(
           top: false,
           child: ElderMedicationReminder(
             medication: widget.medication,
+            isDue: widget.isDue,
             onConfirm: _isSaving ? null : () => _save(widget.onConfirm),
             onLater: _isSaving ? null : () => _save(widget.onLater),
             onVoiceReply: _isSaving ? null : _openVoiceReply,

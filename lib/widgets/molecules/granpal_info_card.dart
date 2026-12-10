@@ -24,6 +24,7 @@ class GranPalInfoCard extends StatelessWidget {
     required this.icon,
     this.tone = InfoCardTone.neutral,
     this.trailing,
+    this.footer,
     this.largeText = false,
     this.onTap,
   });
@@ -35,6 +36,9 @@ class GranPalInfoCard extends StatelessWidget {
   final IconData icon;
   final InfoCardTone tone;
   final Widget? trailing;
+
+  /// Optional widget under the subtitle, such as a Status Badge on C3.
+  final Widget? footer;
   final bool largeText;
   final VoidCallback? onTap;
 
@@ -74,6 +78,10 @@ class GranPalInfoCard extends StatelessWidget {
                               : GranPalTextStyles.bodyDefault)
                           .copyWith(color: GranPalColors.textSecondary),
                 ),
+                if (footer case final Widget below) ...[
+                  const SizedBox(height: GranPalSpacing.space8),
+                  below,
+                ],
               ],
             ),
           ),

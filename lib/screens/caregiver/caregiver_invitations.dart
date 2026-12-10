@@ -4,8 +4,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/data.dart';
 import '../../theme/theme.dart';
 import '../../widgets/atoms/granpal_action_button.dart';
+import '../../widgets/molecules/granpal_info_card.dart';
 import '../../widgets/molecules/granpal_text_field.dart';
 import '../../widgets/organisms/granpal_top_app_bar.dart';
+import '../../widgets/templates/granpal_actions_layout.dart';
 
 Future<void> openCaregiverInvitation(
   BuildContext context,
@@ -16,6 +18,16 @@ Future<void> openCaregiverInvitation(
     MaterialPageRoute(
       builder: (_) => _InvitationForm(
         title: forOlderAdult ? 'Add a person' : 'Invite caregiver',
+        intro: forOlderAdult
+            ? 'Connect another older adult you look after.'
+            : 'Invite someone to help care for ${repository.activeElder.name}.',
+        relationshipLabel: forOlderAdult
+            ? 'Their relationship to you'
+            : 'Relationship to ${repository.activeElder.name}',
+        shareText: forOlderAdult
+            ? 'Create an invitation and open it on their phone to connect '
+                  'them to you.'
+            : 'Create an invitation to share with the person you want to add.',
         nameHint: forOlderAdult
             ? GranPalDemoConstants.addPersonNameHint
             : GranPalDemoConstants.inviteCaregiverNameHint,
@@ -89,12 +101,20 @@ Future<void> openCaregiverInvitation(
 class _InvitationForm extends StatefulWidget {
   const _InvitationForm({
     required this.title,
+    required this.intro,
+    required this.relationshipLabel,
+    required this.shareText,
     required this.nameHint,
     required this.relationshipHint,
     required this.onCreate,
   });
 
   final String title;
+  final String intro;
+  final String relationshipLabel;
+
+  /// Body of the "Share an invitation" Info Card.
+  final String shareText;
   final String nameHint;
   final String relationshipHint;
   final Future<String> Function(String, String) onCreate;
@@ -152,9 +172,18 @@ class _InvitationFormState extends State<_InvitationForm> {
         top: false,
         child: AbsorbPointer(
           absorbing: _isSaving,
-          child: ListView(
-            padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
-            children: [
+          // C1b / C7a: heading, intro, two fields, the "Share an invitation"
+          // card, and Create invitation fixed at the bottom.
+          child: GranPalActionsLayout(
+            contentGap: GranPalSpacing.space16,
+            content: [
+              Text(widget.title, style: GranPalTextStyles.headline),
+              Text(
+                widget.intro,
+                style: GranPalTextStyles.bodyDefault.copyWith(
+                  color: GranPalColors.textSecondary,
+                ),
+              ),
               GranPalTextField(
                 label: 'Name',
                 hint: widget.nameHint,
@@ -167,9 +196,8 @@ class _InvitationFormState extends State<_InvitationForm> {
                   }
                 },
               ),
-              const SizedBox(height: GranPalSpacing.formFieldGap),
               GranPalTextField(
-                label: 'Relationship',
+                label: widget.relationshipLabel,
                 hint: widget.relationshipHint,
                 controller: _relationship,
                 textInputAction: TextInputAction.done,
@@ -180,15 +208,27 @@ class _InvitationFormState extends State<_InvitationForm> {
                   }
                 },
               ),
-              const SizedBox(height: GranPalSpacing.space24),
+              GranPalInfoCard(
+                title: 'Share an invitation',
+                subtitle: widget.shareText,
+                icon: Icons.person_add_outlined,
+              ),
+              if (_saveError case final error?)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    error,
+                    style: GranPalTextStyles.bodyDefault.copyWith(
+                      color: GranPalColors.statusDanger,
+                    ),
+                  ),
+                ),
+            ],
+            actions: [
               GranPalActionButton(
                 label: 'Create invitation',
                 onPressed: _isSaving ? null : _submit,
               ),
-              if (_saveError case final error?) ...[
-                const SizedBox(height: GranPalSpacing.space8),
-                Semantics(liveRegion: true, child: Text(error)),
-              ],
             ],
           ),
         ),
@@ -197,6 +237,8 @@ class _InvitationFormState extends State<_InvitationForm> {
   );
 }
 
+/// C7 Connected people (Figma 243:1131): the older adult in a green card,
+/// then one card per caregiver, and Invite caregiver fixed at the bottom.
 class ConnectedPeopleScreen extends StatelessWidget {
   const ConnectedPeopleScreen({super.key, required this.repository});
 
@@ -205,6 +247,7 @@ class ConnectedPeopleScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: const GranPalTopAppBar.subpage(title: 'Connected people'),
+    // In the bottom bar, so the C7b snackbar appears just above the button.
     bottomNavigationBar: SafeArea(
       top: false,
       minimum: const EdgeInsets.fromLTRB(
@@ -215,7 +258,6 @@ class ConnectedPeopleScreen extends StatelessWidget {
       ),
       child: GranPalActionButton(
         label: 'Invite caregiver',
-        style: ActionButtonStyle.secondary,
         onPressed: () =>
             openCaregiverInvitation(context, repository, forOlderAdult: false),
       ),
@@ -224,26 +266,43 @@ class ConnectedPeopleScreen extends StatelessWidget {
       top: false,
       child: ListenableBuilder(
         listenable: repository,
-        builder: (context, _) => ListView(
-          padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
-          children: [
-            Text(
-              repository.activeElder.name,
-              style: GranPalTextStyles.headline,
-            ),
-            const SizedBox(height: GranPalSpacing.space16),
-            for (final caregiver in repository.activeElderCaregivers)
-              ListTile(
-                leading: CircleAvatar(child: Text(caregiver.initial)),
-                title: Text(caregiver.displayName),
-                subtitle: Text(
-                  caregiver.isPendingInvitation
-                      ? '${caregiver.relationship} · Invitation pending'
-                      : caregiver.subtitle,
+        builder: (context, _) {
+          final elder = repository.activeElder;
+          final caregivers = repository.activeElderCaregivers;
+          final hasCaregivers = caregivers.any((c) => !c.isPendingInvitation);
+          return ListView(
+            padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
+            children: [
+              const Text('Connected people', style: GranPalTextStyles.headline),
+              const SizedBox(height: GranPalSpacing.space16),
+              Text(
+                'People connected to ${elder.name}.',
+                style: GranPalTextStyles.bodyDefault.copyWith(
+                  color: GranPalColors.textSecondary,
                 ),
               ),
-          ],
-        ),
+              const SizedBox(height: GranPalSpacing.space16),
+              GranPalInfoCard(
+                title: elder.name,
+                subtitle: hasCaregivers
+                    ? 'Sharing care with ${repository.activeCaregiversSummary}'
+                    : 'No caregivers yet',
+                icon: Icons.person_outline,
+                tone: InfoCardTone.success,
+              ),
+              for (final caregiver in caregivers) ...[
+                const SizedBox(height: GranPalSpacing.space16),
+                GranPalInfoCard(
+                  title: caregiver.displayName,
+                  subtitle: caregiver.isPendingInvitation
+                      ? '${caregiver.relationship} · Invitation pending'
+                      : caregiver.subtitle,
+                  icon: Icons.person_outline,
+                ),
+              ],
+            ],
+          );
+        },
       ),
     ),
   );

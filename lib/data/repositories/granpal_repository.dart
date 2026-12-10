@@ -17,6 +17,9 @@ class GranPalRepository extends ChangeNotifier {
   final GranPalDatabase _database;
   final DateTime Function() _clock;
 
+  /// Current time from the repository clock (fixed in tests).
+  DateTime get now => _clock();
+
   bool _isLoaded = false;
   int? _loadedMedicationDay;
   int _idCounter = 0;
@@ -75,8 +78,21 @@ class GranPalRepository extends ChangeNotifier {
   }
 
   /// Chronologically sorted medications for [activeElder] (C3, E1, E4).
-  List<Medication> get activeMedications =>
-      List.unmodifiable(_medications.where((m) => m.elderId == activeElder.id));
+  /// Today's schedule: a Weekly medication is left out on its other days.
+  /// A saved Upcoming dose whose time has passed reads as Pending, so C1,
+  /// C3 and E4 agree with the clock without waiting for the next day.
+  List<Medication> get activeMedications {
+    final now = _clock();
+    return List.unmodifiable(
+      _medications
+          .where((m) => m.elderId == activeElder.id && m.isScheduledOn(now))
+          .map(
+            (m) => m.todayStatus == MedicationStatus.upcoming && m.isDueAt(now)
+                ? m.copyWith(todayStatus: MedicationStatus.pending)
+                : m,
+          ),
+    );
+  }
 
   List<Medication> get unconfirmedMedications => List.unmodifiable(
     activeMedications.where(
@@ -140,9 +156,13 @@ class GranPalRepository extends ChangeNotifier {
 
       final confirmations = <int, DoseConfirmation>{};
       // History is newest first. Keep the first recorded response on each day.
+      // After an answer on C3a, only the days that follow it count, so the
+      // late doses that led to the last suggestion do not ask again.
+      final answeredDay = med.suggestionDecisionDay ?? 0;
       for (final dose in _doseConfirmations.reversed) {
         if (dose.medicationId != med.id || dose.wasMissed) continue;
         final day = medicationDayKey(dose.recordedAt.toLocal());
+        if (day <= answeredDay) continue;
         confirmations.putIfAbsent(day, () => dose);
       }
       if (confirmations.length < 3) continue;
@@ -319,6 +339,7 @@ class GranPalRepository extends ChangeNotifier {
       scheduledHour: scheduledHour,
       scheduledMinute: scheduledMinute,
       frequency: frequency,
+      addedDay: medicationDayKey(_clock()),
       // Same time rule as the demo data: a time already passed today is due.
       todayStatus: unconfirmedDoseStatus(
         _clock(),
@@ -396,6 +417,7 @@ class GranPalRepository extends ChangeNotifier {
       nextDayScheduledMinute: suggestion.suggestedMinute,
       nextDayScheduleEffectiveDay: medicationDayKey(_clock(), daysAhead: 1),
       suggestionDecision: ReminderSuggestionDecision.accepted,
+      suggestionDecisionDay: medicationDayKey(_clock()),
     );
     await _database.upsertMedication(updated);
     await _reload();
@@ -409,6 +431,7 @@ class GranPalRepository extends ChangeNotifier {
     final updated = med.copyWith(
       clearNextDaySchedule: true,
       suggestionDecision: ReminderSuggestionDecision.keptOriginal,
+      suggestionDecisionDay: medicationDayKey(_clock()),
     );
     await _database.upsertMedication(updated);
     await _reload();
@@ -456,11 +479,12 @@ class GranPalRepository extends ChangeNotifier {
         AlertType.helpRequested => '${elder.name} asked for help',
         _ => 'Emergency SOS sent by ${elder.name}',
       },
+      // Fixed explanations of the Figma Alert Banner variants (93:550).
       detailText: isFallNoResponse
           ? 'No answer to the safety check within 20 seconds.'
           : isHelpRequested
-          ? '${elder.name} asked for help during the safety check.'
-          : '${elder.name} requested immediate assistance.',
+          ? 'Answered “I need help” after a possible fall.'
+          : 'Held the SOS button for 2 seconds.',
       timestamp: now,
       location: elder.lastKnownLocation,
       isActive: true,
@@ -491,7 +515,9 @@ class GranPalRepository extends ChangeNotifier {
 
     await _database.upsertAlert(
       active.copyWith(
-        type: AlertType.sosCancelled,
+        type: active.type == AlertType.sosSent
+            ? AlertType.sosCancelled
+            : AlertType.fallCancelled,
         tone: AlertTone.neutral,
         title: 'False alarm',
         subtitle: '${activeElder.name} said he was fine',

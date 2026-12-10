@@ -7,8 +7,10 @@ import '../../widgets/atoms/sos_hold_button.dart';
 import '../../widgets/molecules/granpal_info_card.dart';
 import '../../widgets/organisms/granpal_action_dialog.dart';
 import '../../widgets/organisms/granpal_top_app_bar.dart';
+import '../../widgets/templates/granpal_actions_layout.dart';
 
-/// E1 composition using the shared cards and elder-sized actions.
+/// E1 home (Figma 182:6687): greeting, status cards, SOS in the free space
+/// and the large actions at the bottom.
 class ElderHomeScreen extends StatelessWidget {
   const ElderHomeScreen({
     super.key,
@@ -49,8 +51,10 @@ class ElderHomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final elder = repository.activeElder;
     final caregiver = repository.primaryCaregiver;
-    final location = elder.lastKnownLocation;
     final sharing = elder.isLocationSharingEnabled;
+    final hasFamily = repository.activeElderCaregivers.any(
+      (caregiver) => !caregiver.isPendingInvitation,
+    );
     final medication = repository.nextElderReminder;
 
     return Scaffold(
@@ -60,59 +64,71 @@ class ElderHomeScreen extends StatelessWidget {
       ),
       body: SafeArea(
         top: false,
-        child: ListView(
-          padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
-          children: [
-            Text('Hello, ${elder.name}', style: GranPalTextStyles.headline),
-            const SizedBox(height: GranPalSpacing.space16),
-            GranPalInfoCard(
-              overline: 'Location sharing',
-              title: sharing
-                  ? 'Location sharing is on'
-                  : 'Location sharing is off',
-              subtitle: sharing
-                  ? location?.label ?? 'No location available yet'
-                  : 'Your location is private',
-              icon: sharing
-                  ? Icons.location_on_outlined
-                  : Icons.location_off_outlined,
-              largeText: true,
+        child: GranPalActionsLayout(
+          fixActions: false,
+          contentGap: GranPalSpacing.space24,
+          content: [
+            Semantics(
+              header: true,
+              child: Text(
+                elderGreeting(repository.now),
+                style: GranPalTextStyles.headline,
+              ),
             ),
-            const SizedBox(height: GranPalSpacing.space16),
-            if (medication != null) ...[
-              GranPalInfoCard(
-                overline: 'Next medication',
-                title: medication.name,
-                subtitle: '${medication.formattedTime} · ${medication.dosage}',
-                icon: Icons.medication_outlined,
-                largeText: true,
-              ),
-              const SizedBox(height: GranPalSpacing.space12),
-              GranPalActionButton(
-                label: 'Open reminder',
-                size: ActionButtonSize.large,
-                onPressed: () => onOpenReminder(medication),
-              ),
-            ] else
-              const Text(
-                'No medication reminders available now.',
-                style: GranPalTextStyles.bodyLarge,
-              ),
-            const SizedBox(height: GranPalSpacing.space24),
-            SosHoldButton(
-              onHeld: onStartSos,
-              onAccessibleActivate: () => _confirmSos(context),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                GranPalInfoCard(
+                  title: sharing
+                      ? 'Location sharing is on'
+                      : 'Location sharing is off',
+                  subtitle: !sharing
+                      ? 'Your location is private'
+                      : hasFamily
+                      ? 'Shared with ${repository.activeCaregiversSummary}'
+                      : elder.lastKnownLocation?.label ??
+                            'No location available yet',
+                  icon: sharing
+                      ? Icons.location_on_outlined
+                      : Icons.location_off_outlined,
+                  tone: sharing ? InfoCardTone.success : InfoCardTone.neutral,
+                  largeText: true,
+                ),
+                const SizedBox(height: GranPalSpacing.space12),
+                if (medication != null) ...[
+                  GranPalInfoCard(
+                    overline: 'Next medication',
+                    title: '${medication.name} · ${medication.formattedTime}',
+                    subtitle: medication.dosage,
+                    icon: Icons.medication_outlined,
+                    largeText: true,
+                  ),
+                  const SizedBox(height: GranPalSpacing.space12),
+                  GranPalActionButton(
+                    label: 'Open reminder',
+                    size: ActionButtonSize.large,
+                    onPressed: () => onOpenReminder(medication),
+                  ),
+                ] else
+                  const Text(
+                    'No medication reminders available now.',
+                    style: GranPalTextStyles.bodyLarge,
+                  ),
+              ],
             ),
-            const SizedBox(height: GranPalSpacing.space12),
-            if (repository.activeEmergencyAlert != null) ...[
+          ],
+          middle: SosHoldButton(
+            onHeld: onStartSos,
+            onAccessibleActivate: () => _confirmSos(context),
+          ),
+          actions: [
+            if (repository.activeEmergencyAlert != null)
               GranPalActionButton(
                 label: 'View active SOS',
                 style: ActionButtonStyle.secondary,
                 size: ActionButtonSize.large,
                 onPressed: onStartSos,
               ),
-              const SizedBox(height: GranPalSpacing.space12),
-            ],
             GranPalActionButton(
               label: 'Call family',
               icon: Icons.call_outlined,
@@ -122,7 +138,6 @@ class ElderHomeScreen extends StatelessWidget {
                   ? null
                   : () => onCallFamily(caregiver!),
             ),
-            const SizedBox(height: GranPalSpacing.space12),
             const GranPalActionButton(
               label: 'Voice assistant',
               icon: Icons.mic_none,
@@ -135,4 +150,12 @@ class ElderHomeScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+/// E1 heading (Figma "Good morning!"), chosen by the time of day:
+/// morning until 12:00, afternoon until 18:00, evening after that.
+String elderGreeting(DateTime time) {
+  if (time.hour < 12) return 'Good morning!';
+  if (time.hour < 18) return 'Good afternoon!';
+  return 'Good evening!';
 }
