@@ -7,20 +7,63 @@ import 'granpal_database.dart';
 
 /// The single on-device database shared by both roles on Android.
 class SqfliteGranPalDatabase implements GranPalDatabase {
+  SqfliteGranPalDatabase({this.path = 'granpal.db', this.factory});
+
+  /// File name, or `inMemoryDatabasePath` in tests.
+  final String path;
+
+  /// SQLite engine; `null` uses the Android one. Tests pass the desktop one
+  /// from `sqflite_common_ffi`.
+  final DatabaseFactory? factory;
+
   late Database _db;
+
+  /// Version 1: Stages 0–8. Version 2: medications.added_day (Weekly day).
+  /// Version 3: medications.suggestion_decision_day (F14 answer day).
+  static const int schemaVersion = 3;
+
+  /// Brings an installed database up to [schemaVersion] without losing data.
+  /// A Weekly medication saved before version 2 repeats from the upgrade day.
+  static Future<void> upgradeSchema(
+    DatabaseExecutor db,
+    int oldVersion,
+    DateTime now,
+  ) async {
+    if (oldVersion < 2) {
+      await db.execute('ALTER TABLE medications ADD COLUMN added_day INTEGER');
+      await db.update('medications', {'added_day': medicationDayKey(now)});
+    }
+    if (oldVersion < 3) {
+      // An answer given before version 3 counts as given today, so its note
+      // and the late doses behind it stop counting from tomorrow.
+      await db.execute(
+        'ALTER TABLE medications ADD COLUMN suggestion_decision_day INTEGER',
+      );
+      await db.update(
+        'medications',
+        {'suggestion_decision_day': medicationDayKey(now)},
+        where: 'suggestion_decision != ?',
+        whereArgs: [ReminderSuggestionDecision.none.storageKey],
+      );
+    }
+  }
 
   @override
   Future<void> initialize({DateTime? referenceTime}) async {
     final now = referenceTime ?? DateTime.now();
-    _db = await openDatabase(
-      'granpal.db',
-      version: 1,
+    final options = OpenDatabaseOptions(
+      version: schemaVersion,
       onCreate: (db, _) async {
         for (final statement in _schema) {
           await db.execute(statement);
         }
         await _seed(db, now);
       },
+      onUpgrade: (db, oldVersion, _) => upgradeSchema(db, oldVersion, now),
+    );
+    _db = await (factory ?? databaseFactory).openDatabase(
+      path,
+      options: options,
     );
 
     await _db.transaction((transaction) async {
@@ -268,7 +311,9 @@ class SqfliteGranPalDatabase implements GranPalDatabase {
       next_day_scheduled_minute INTEGER,
       next_day_schedule_effective_day INTEGER,
       suggestion_decision TEXT NOT NULL,
-      snoozed_until TEXT
+      suggestion_decision_day INTEGER,
+      snoozed_until TEXT,
+      added_day INTEGER
     )
     ''',
     '''

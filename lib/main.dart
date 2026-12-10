@@ -9,11 +9,15 @@ import 'data/repositories/sqflite_granpal_database.dart';
 import 'screens/caregiver/caregiver_home_screen.dart';
 import 'screens/dev/design_gallery_screen.dart';
 import 'screens/elder/elder_home_screen.dart';
+import 'screens/elder/fall_check_screen.dart';
 import 'screens/elder/medication_reminder_screen.dart';
+import 'screens/elder/sos_sent_screen.dart';
 import 'screens/shared/demo_controls.dart';
+import 'screens/shared/contact_actions.dart';
 import 'screens/shared/role_selection_screen.dart';
-import 'services/phone_dialer.dart';
+import 'services/sos_delivery_simulator.dart';
 import 'theme/theme.dart';
+import 'widgets/organisms/granpal_action_dialog.dart';
 
 void main() {
   registerFontLicenses();
@@ -39,10 +43,12 @@ class GranPalApp extends StatefulWidget {
 
 class _GranPalAppState extends State<GranPalApp> {
   late final GranPalRepository _repository;
+  late final SosDeliverySimulator _deliveries;
   late final Future<void> _loaded;
   late final AppLifecycleListener _lifecycle;
   late final DateTime Function() _clock;
   Timer? _midnightTimer;
+  bool _safetyFlowOpen = false;
 
   @override
   void initState() {
@@ -52,6 +58,7 @@ class _GranPalAppState extends State<GranPalApp> {
       widget.database ?? InMemoryGranPalDatabase(),
       clock: _clock,
     );
+    _deliveries = SosDeliverySimulator(_repository);
     _loaded = _repository.initialize();
     _lifecycle = AppLifecycleListener(onResume: _checkMedicationDay);
     _scheduleMidnightRefresh();
@@ -61,6 +68,7 @@ class _GranPalAppState extends State<GranPalApp> {
   void dispose() {
     _midnightTimer?.cancel();
     _lifecycle.dispose();
+    _deliveries.dispose();
     _repository.dispose();
     super.dispose();
   }
@@ -104,16 +112,7 @@ class _GranPalAppState extends State<GranPalApp> {
             await _repository.resetDemoData();
           }
         case DemoAction.fall:
-          final isOkay = await showDemoFallCheck(context);
-          if (!context.mounted) return;
-          if (isOkay == true) {
-            await _repository.recordFallCheckOk();
-          } else if (isOkay == false) {
-            await _repository.triggerSos(
-              type: AlertType.helpRequested,
-              initialStatus: DeliveryStatus.delivered,
-            );
-          }
+          await _openSafetyFlow(context, checkForFall: true);
         case DemoAction.medication:
           await _repository.refreshForNewDay();
           if (!context.mounted) return;
@@ -122,7 +121,8 @@ class _GranPalAppState extends State<GranPalApp> {
             _repository.unconfirmedMedications,
           );
           if (medication != null && context.mounted) {
-            await _openMedicationReminder(context, medication);
+            // The demo trigger stands for the reminder going off now.
+            await _openMedicationReminder(context, medication, isDue: true);
           }
         case DemoAction.caregiverAlert:
           await _repository.triggerSos(initialStatus: DeliveryStatus.delivered);
@@ -150,17 +150,95 @@ class _GranPalAppState extends State<GranPalApp> {
     }
   }
 
+  Future<void> _openSafetyFlow(
+    BuildContext context, {
+    bool checkForFall = false,
+  }) async {
+    if (_safetyFlowOpen ||
+        _repository.selectedRole != AppRole.elder ||
+        ModalRoute.isCurrentOf(context) != true) {
+      return;
+    }
+
+    _safetyFlowOpen = true;
+    try {
+      final navigator = Navigator.of(context);
+      AlertEvent? alert;
+      if (checkForFall) {
+        final response = await navigator.push<FallResponse>(
+          MaterialPageRoute(
+            builder: (_) => FallCheckScreen(alertRecipients: _alertRecipients),
+          ),
+        );
+        if (!context.mounted || response == null) return;
+        if (response == FallResponse.okay) {
+          await _repository.recordFallCheckOk();
+          return;
+        }
+        alert = await _repository.triggerSos(
+          type: response == FallResponse.timedOut
+              ? AlertType.possibleFallNoResponse
+              : AlertType.helpRequested,
+        );
+      }
+
+      final currentAlert =
+          alert ??
+          _repository.activeEmergencyAlert ??
+          await _repository.triggerSos();
+      if (!context.mounted) return;
+      // Receipts keep advancing after E5 is closed with Android Back.
+      _deliveries.start(currentAlert.id);
+      await navigator.push<void>(
+        MaterialPageRoute(
+          builder: (_) => SosSentScreen(
+            repository: _repository,
+            deliveries: _deliveries,
+            alert: currentAlert,
+            onCallContact: _callFamily,
+          ),
+        ),
+      );
+    } on Exception {
+      if (!context.mounted) return;
+      await showDialog<bool>(
+        context: context,
+        builder: (_) => const GranPalActionDialog(
+          title: 'Could not save the demo alert',
+          elderSized: true,
+          choices: [(label: 'Close', value: true)],
+        ),
+      );
+    } finally {
+      _safetyFlowOpen = false;
+    }
+  }
+
+  /// "Maria and Nikos", or `null` when no caregiver is connected yet.
+  String? get _alertRecipients =>
+      _repository.activeElderCaregivers.any((c) => !c.isPendingInvitation)
+      ? _repository.activeCaregiversSummary
+      : null;
+
+  /// E4. From E1 a dose that is not due yet opens as an early reminder:
+  /// Grandpa may confirm it now, and "Remind me at 14:00" saves nothing, so
+  /// the caregiver keeps seeing Upcoming instead of Pending.
   Future<void> _openMedicationReminder(
     BuildContext context,
-    Medication medication,
-  ) async {
+    Medication medication, {
+    bool? isDue,
+  }) async {
     if (ModalRoute.isCurrentOf(context) != true) return;
+    final due = isDue ?? medication.isDueAt(_repository.now);
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => MedicationReminderScreen(
           medication: medication,
+          isDue: due,
           onConfirm: () => _repository.confirmDose(medication.id),
-          onLater: () => _repository.snoozeMedication(medication.id),
+          onLater: due
+              ? () => _repository.snoozeMedication(medication.id)
+              : () async {},
         ),
       ),
     );
@@ -168,23 +246,9 @@ class _GranPalAppState extends State<GranPalApp> {
 
   Future<void> _callFamily(BuildContext context, Caregiver caregiver) async {
     final number = caregiver.phoneNumber;
-    if (number == null || await PhoneDialer.open(number) || !context.mounted) {
-      return;
+    if (number != null) {
+      await openContactDialer(context, caregiver.name, number);
     }
-
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Call ${caregiver.name}'),
-        content: SelectableText(number),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
   }
 
   @override
@@ -223,6 +287,7 @@ class _GranPalAppState extends State<GranPalApp> {
                 onOpenReminder: (medication) =>
                     _openMedicationReminder(context, medication),
                 onCallFamily: (caregiver) => _callFamily(context, caregiver),
+                onStartSos: () => _openSafetyFlow(context),
               ),
             },
           );

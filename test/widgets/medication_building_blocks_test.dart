@@ -389,7 +389,10 @@ void main() {
       lessThan(tester.getTopLeft(find.text('Evening medication')).dy),
     );
 
+    // The taller dose cards leave the button half under the bottom bar.
     await tester.scrollUntilVisible(add, 150);
+    await tester.ensureVisible(add);
+    await tester.pumpAndSettle();
     await tester.tap(add);
     await tester.pumpAndSettle();
     await tester.enterText(fields.first, 'Discard this');

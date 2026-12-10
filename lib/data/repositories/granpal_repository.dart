@@ -17,6 +17,9 @@ class GranPalRepository extends ChangeNotifier {
   final GranPalDatabase _database;
   final DateTime Function() _clock;
 
+  /// Current time from the repository clock (fixed in tests).
+  DateTime get now => _clock();
+
   bool _isLoaded = false;
   int? _loadedMedicationDay;
   int _idCounter = 0;
@@ -75,8 +78,21 @@ class GranPalRepository extends ChangeNotifier {
   }
 
   /// Chronologically sorted medications for [activeElder] (C3, E1, E4).
-  List<Medication> get activeMedications =>
-      List.unmodifiable(_medications.where((m) => m.elderId == activeElder.id));
+  /// Today's schedule: a Weekly medication is left out on its other days.
+  /// A saved Upcoming dose whose time has passed reads as Pending, so C1,
+  /// C3 and E4 agree with the clock without waiting for the next day.
+  List<Medication> get activeMedications {
+    final now = _clock();
+    return List.unmodifiable(
+      _medications
+          .where((m) => m.elderId == activeElder.id && m.isScheduledOn(now))
+          .map(
+            (m) => m.todayStatus == MedicationStatus.upcoming && m.isDueAt(now)
+                ? m.copyWith(todayStatus: MedicationStatus.pending)
+                : m,
+          ),
+    );
+  }
 
   List<Medication> get unconfirmedMedications => List.unmodifiable(
     activeMedications.where(
@@ -128,7 +144,7 @@ class GranPalRepository extends ChangeNotifier {
 
   /// F14 adaptive reminder time suggestions computed from [DoseConfirmation]
   /// history for medications whose average confirmation delay is >= 15 minutes
-  /// across at least 3 confirmations and not yet accepted/dismissed.
+  /// across at least 3 distinct days and not yet accepted/dismissed.
   List<ReminderTimeSuggestion> get reminderSuggestions {
     if (!_settings.reminderSuggestionsEnabled) return const [];
 
@@ -138,20 +154,28 @@ class GranPalRepository extends ChangeNotifier {
     for (final med in activeMedications) {
       if (med.suggestionDecision != ReminderSuggestionDecision.none) continue;
 
-      final history = _doseConfirmations
-          .where((c) => c.medicationId == med.id && !c.wasMissed)
-          .toList();
-      if (history.length < 3) continue;
+      final confirmations = <int, DoseConfirmation>{};
+      // History is newest first. Keep the first recorded response on each day.
+      // After an answer on C3a, only the days that follow it count, so the
+      // late doses that led to the last suggestion do not ask again.
+      final answeredDay = med.suggestionDecisionDay ?? 0;
+      for (final dose in _doseConfirmations.reversed) {
+        if (dose.medicationId != med.id || dose.wasMissed) continue;
+        final day = medicationDayKey(dose.recordedAt.toLocal());
+        if (day <= answeredDay) continue;
+        confirmations.putIfAbsent(day, () => dose);
+      }
+      if (confirmations.length < 3) continue;
 
       final avgDelay =
-          history.map((c) => c.delayMinutes).reduce((a, b) => a + b) /
-          history.length;
-      if (avgDelay.abs() < 15) continue;
+          confirmations.values
+              .map((dose) => dose.delayMinutes)
+              .reduce((first, second) => first + second) /
+          confirmations.length;
+      if (avgDelay < 15) continue;
 
       // Round average offset to nearest 15-minute slot (e.g. +30 min -> 14:30).
       final roundedDelta = (avgDelay / 15).round() * 15;
-      if (roundedDelta == 0) continue;
-
       final suggestedTotal = (med.scheduledTotalMinutes + roundedDelta).clamp(
         0,
         23 * 60 + 45,
@@ -173,7 +197,7 @@ class GranPalRepository extends ChangeNotifier {
           currentMinute: med.scheduledMinute,
           suggestedHour: suggestedHour,
           suggestedMinute: suggestedMinute,
-          sampleCount: history.length,
+          sampleCount: confirmations.length,
         ),
       );
     }
@@ -315,6 +339,7 @@ class GranPalRepository extends ChangeNotifier {
       scheduledHour: scheduledHour,
       scheduledMinute: scheduledMinute,
       frequency: frequency,
+      addedDay: medicationDayKey(_clock()),
       // Same time rule as the demo data: a time already passed today is due.
       todayStatus: unconfirmedDoseStatus(
         _clock(),
@@ -392,6 +417,7 @@ class GranPalRepository extends ChangeNotifier {
       nextDayScheduledMinute: suggestion.suggestedMinute,
       nextDayScheduleEffectiveDay: medicationDayKey(_clock(), daysAhead: 1),
       suggestionDecision: ReminderSuggestionDecision.accepted,
+      suggestionDecisionDay: medicationDayKey(_clock()),
     );
     await _database.upsertMedication(updated);
     await _reload();
@@ -405,6 +431,7 @@ class GranPalRepository extends ChangeNotifier {
     final updated = med.copyWith(
       clearNextDaySchedule: true,
       suggestionDecision: ReminderSuggestionDecision.keptOriginal,
+      suggestionDecisionDay: medicationDayKey(_clock()),
     );
     await _database.upsertMedication(updated);
     await _reload();
@@ -415,10 +442,15 @@ class GranPalRepository extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   /// Elder triggers SOS (E1 2s hold, E2 "I need help", or E3 "Send SOS").
+  /// If an emergency is already open, returns it instead of adding another.
   Future<AlertEvent> triggerSos({
     AlertType type = AlertType.sosSent,
     DeliveryStatus initialStatus = DeliveryStatus.sending,
   }) async {
+    // One emergency at a time: a fall or a second SOS while an alert is
+    // still open returns that alert, so cancelling it clears everything.
+    if (activeEmergencyAlert case final open?) return open;
+
     final elder = activeElder;
     final now = _clock();
     final deliveries = activeElderCaregivers
@@ -447,11 +479,12 @@ class GranPalRepository extends ChangeNotifier {
         AlertType.helpRequested => '${elder.name} asked for help',
         _ => 'Emergency SOS sent by ${elder.name}',
       },
+      // Fixed explanations of the Figma Alert Banner variants (93:550).
       detailText: isFallNoResponse
           ? 'No answer to the safety check within 20 seconds.'
           : isHelpRequested
-          ? '${elder.name} asked for help during the safety check.'
-          : '${elder.name} requested immediate assistance.',
+          ? 'Answered “I need help” after a possible fall.'
+          : 'Held the SOS button for 2 seconds.',
       timestamp: now,
       location: elder.lastKnownLocation,
       isActive: true,
@@ -468,19 +501,23 @@ class GranPalRepository extends ChangeNotifier {
     List<AlertDeliveryReceipt> deliveries,
   ) async {
     final alert = _alerts.where((a) => a.id == alertId).firstOrNull;
-    if (alert == null) return;
+    if (alert == null || !alert.isActive) return;
     await _database.upsertAlert(alert.copyWith(deliveries: deliveries));
     await _reload();
   }
 
   /// Elder confirms "Yes, I'm fine" on E5a -> closes active SOS and logs cancellation.
-  Future<void> cancelActiveSos() async {
-    final active = activeEmergencyAlert;
-    if (active == null) return;
+  Future<void> cancelActiveSos({String? alertId}) async {
+    final active = alertId == null
+        ? activeEmergencyAlert
+        : _alerts.where((alert) => alert.id == alertId).firstOrNull;
+    if (active == null || !active.isActive) return;
 
     await _database.upsertAlert(
       active.copyWith(
-        type: AlertType.sosCancelled,
+        type: active.type == AlertType.sosSent
+            ? AlertType.sosCancelled
+            : AlertType.fallCancelled,
         tone: AlertTone.neutral,
         title: 'False alarm',
         subtitle: '${activeElder.name} said he was fine',

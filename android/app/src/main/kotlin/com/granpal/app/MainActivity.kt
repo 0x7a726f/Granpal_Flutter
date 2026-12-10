@@ -30,5 +30,34 @@ class MainActivity : FlutterActivity() {
                     result.success(false)
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "granpal/maps")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "directions") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+
+                val uri = (call.arguments as? String)?.let { Uri.parse(it) }
+                if (uri == null || uri.scheme != "https" ||
+                    uri.host != "www.google.com" || uri.path != "/maps/dir/"
+                ) {
+                    result.success(false)
+                    return@setMethodCallHandler
+                }
+
+                val mapsIntent = Intent(Intent.ACTION_VIEW, uri)
+                    .setPackage("com.google.android.apps.maps")
+                try {
+                    startActivity(mapsIntent)
+                    result.success(true)
+                } catch (_: ActivityNotFoundException) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        result.success(true)
+                    } catch (_: ActivityNotFoundException) {
+                        result.success(false)
+                    }
+                }
+            }
     }
 }

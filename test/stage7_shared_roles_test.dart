@@ -42,12 +42,17 @@ void main() {
     await chooseDemoAction(tester, 'Switch role (keep data)');
     await tapText(tester, AppRole.elder.label);
 
-    expect(find.text('Hello, Grandpa'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
+      findsOneWidget,
+    );
     expect(find.text('Location sharing is on'), findsOneWidget);
     await chooseDemoAction(tester, 'Trigger medication reminder');
     await tapText(tester, 'Calcium');
-    expect(find.text('Time for your medication'), findsOneWidget);
-    expect(find.text('1 tablet · Daily'), findsOneWidget);
+    expect(find.text('It’s time for your medication'), findsOneWidget);
+    expect(find.text('Take now'), findsOneWidget);
+    expect(find.text('1 tablet · ${calcium.formattedTime}'), findsOneWidget);
+    expect(find.byType(BackButton), findsNothing);
     final confirm = find.widgetWithText(GranPalActionButton, "I've taken it");
     expect(
       tester.getSize(confirm).height,
@@ -55,7 +60,10 @@ void main() {
     );
 
     await tapText(tester, 'Remind me later');
-    expect(find.text('Hello, Grandpa'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
+      findsOneWidget,
+    );
     final snoozed = (await db.getMedications()).singleWhere(
       (medication) => medication.id == calcium.id,
     );
@@ -71,7 +79,10 @@ void main() {
     await chooseDemoAction(tester, 'Trigger medication reminder');
     await tapText(tester, 'Calcium');
     await tapText(tester, "I've taken it");
-    expect(find.text('Hello, Grandpa'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
+      findsOneWidget,
+    );
     await chooseDemoAction(tester, 'Switch role (keep data)');
     await tapText(tester, AppRole.caregiver.label);
     await tapText(tester, 'Medications');
@@ -126,6 +137,11 @@ void main() {
       await chooseDemoAction(tester, 'Trigger fall');
       expect(find.text('Are you okay?'), findsOneWidget);
       await tapText(tester, 'I need help');
+      expect(find.text('SOS sent'), findsOneWidget);
+      // E5 has no Back arrow (Figma); Android Back returns to E1.
+      expect(find.byType(BackButton), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
 
       await chooseDemoAction(tester, 'Switch role (keep data)');
       await tapText(tester, AppRole.caregiver.label);
@@ -136,9 +152,15 @@ void main() {
         ),
         hasLength(1),
       );
-      await chooseDemoAction(tester, 'Trigger caregiver alert');
-      expect(find.text('Emergency SOS sent by Grandpa'), findsOneWidget);
+      // One emergency at a time: the demo alert reuses the open one.
       final alertCount = (await db.getAlerts()).length;
+      await chooseDemoAction(tester, 'Trigger caregiver alert');
+      expect(find.text('Emergency SOS sent by Grandpa'), findsNothing);
+      expect((await db.getAlerts()).length, alertCount);
+      expect(
+        (await db.getAlerts()).where((alert) => alert.isActive),
+        hasLength(1),
+      );
 
       await chooseDemoAction(tester, 'Reset demo data');
       await tapText(tester, 'Cancel');
@@ -146,7 +168,7 @@ void main() {
 
       await chooseDemoAction(tester, 'Reset demo data');
       await tapText(tester, 'Reset');
-      expect(find.text('Choose your role'), findsOneWidget);
+      expect(find.text('Welcome!'), findsOneWidget);
       expect((await db.getAlerts()).any((alert) => alert.isActive), isFalse);
       expect((await db.getMedications()).length, 3);
     },

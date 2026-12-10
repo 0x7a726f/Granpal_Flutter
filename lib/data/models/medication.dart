@@ -85,7 +85,9 @@ class Medication {
     this.nextDayScheduledMinute,
     this.nextDayScheduleEffectiveDay,
     this.suggestionDecision = ReminderSuggestionDecision.none,
+    this.suggestionDecisionDay,
     this.snoozedUntil,
+    this.addedDay,
   });
 
   final String id;
@@ -108,14 +110,59 @@ class Medication {
   /// Tracks whether the caregiver accepted or dismissed an F14 suggestion.
   final ReminderSuggestionDecision suggestionDecision;
 
+  /// Local day (YYYYMMDD) the caregiver last answered a suggestion on C3a.
+  /// The C3 note ("From tomorrow: 14:30" / "Reminder stays at 14:00") shows
+  /// on that day only, and a later suggestion counts only confirmations
+  /// from the days after it.
+  final int? suggestionDecisionDay;
+
   /// Set when the older adult taps "Remind me later" on E4.
   final DateTime? snoozedUntil;
+
+  /// Local day (YYYYMMDD) the medication was added. A Weekly medication
+  /// repeats on this weekday (decision of 9 Dec). `null` only for rows saved
+  /// before this field existed; the database upgrade fills it in.
+  final int? addedDay;
 
   /// Scheduled time formatted as `HH:mm` (e.g. `"14:00"`).
   String get formattedTime => formatTime24h(scheduledHour, scheduledMinute);
 
   /// Minutes since midnight, useful for sorting Today's schedule chronologically.
   int get scheduledTotalMinutes => scheduledHour * 60 + scheduledMinute;
+
+  /// True when this medication has a dose on [date]: every day for Daily,
+  /// and every 7 days from [addedDay] for Weekly.
+  bool isScheduledOn(DateTime date) {
+    final added = addedDay;
+    if (frequency == MedicationFrequency.daily || added == null) return true;
+    final start = DateTime.utc(added ~/ 10000, added ~/ 100 % 100, added % 100);
+    final day = DateTime.utc(date.year, date.month, date.day);
+    final days = day.difference(start).inDays;
+    return days >= 0 && days % 7 == 0;
+  }
+
+  /// Weekday name of a Weekly medication, such as "Thursday".
+  String? get weeklyDayName {
+    final added = addedDay;
+    if (frequency != MedicationFrequency.weekly || added == null) return null;
+    final start = DateTime.utc(added ~/ 10000, added ~/ 100 % 100, added % 100);
+    return const [
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
+    ][start.weekday - 1];
+  }
+
+  /// True once today's dose time has come (or it is already Pending/Missed).
+  /// Before that, E4 lets Grandpa confirm early but does not snooze.
+  bool isDueAt(DateTime now) =>
+      todayStatus == MedicationStatus.pending ||
+      todayStatus == MedicationStatus.missed ||
+      now.hour * 60 + now.minute >= scheduledTotalMinutes;
 
   /// Optional second line shown on C3 after resolving an F14 suggestion.
   String? get suggestionOutcomeNote {
@@ -130,8 +177,12 @@ class Medication {
     return null;
   }
 
-  /// Concise summary used on newly added medication rows (`"1 tablet · Daily"`).
-  String get dosageAndFrequency => '$dosage · ${frequency.label}';
+  /// Dose and frequency on C1 and C3 (`"1 tablet · Daily"`). A Weekly
+  /// medication also names its day (`"1 tablet · Weekly on Thursday"`).
+  String get dosageAndFrequency => switch (weeklyDayName) {
+    final day? => '$dosage · ${frequency.label} on $day',
+    null => '$dosage · ${frequency.label}',
+  };
 
   Medication copyWith({
     String? id,
@@ -149,8 +200,10 @@ class Medication {
     int? nextDayScheduleEffectiveDay,
     bool clearNextDaySchedule = false,
     ReminderSuggestionDecision? suggestionDecision,
+    int? suggestionDecisionDay,
     DateTime? snoozedUntil,
     bool clearSnoozedUntil = false,
+    int? addedDay,
   }) {
     return Medication(
       id: id ?? this.id,
@@ -174,9 +227,12 @@ class Medication {
           ? null
           : (nextDayScheduleEffectiveDay ?? this.nextDayScheduleEffectiveDay),
       suggestionDecision: suggestionDecision ?? this.suggestionDecision,
+      suggestionDecisionDay:
+          suggestionDecisionDay ?? this.suggestionDecisionDay,
       snoozedUntil: clearSnoozedUntil
           ? null
           : (snoozedUntil ?? this.snoozedUntil),
+      addedDay: addedDay ?? this.addedDay,
     );
   }
 
@@ -194,7 +250,9 @@ class Medication {
     'next_day_scheduled_minute': nextDayScheduledMinute,
     'next_day_schedule_effective_day': nextDayScheduleEffectiveDay,
     'suggestion_decision': suggestionDecision.storageKey,
+    'suggestion_decision_day': suggestionDecisionDay,
     'snoozed_until': snoozedUntil?.toIso8601String(),
+    'added_day': addedDay,
   };
 
   factory Medication.fromMap(Map<String, Object?> map) {
@@ -221,9 +279,11 @@ class Medication {
       suggestionDecision: ReminderSuggestionDecision.fromStorageKey(
         map['suggestion_decision'] as String?,
       ),
+      suggestionDecisionDay: map['suggestion_decision_day'] as int?,
       snoozedUntil: map['snoozed_until'] != null
           ? DateTime.parse(map['snoozed_until']! as String)
           : null,
+      addedDay: map['added_day'] as int?,
     );
   }
 
@@ -244,7 +304,9 @@ class Medication {
           nextDayScheduledMinute == other.nextDayScheduledMinute &&
           nextDayScheduleEffectiveDay == other.nextDayScheduleEffectiveDay &&
           suggestionDecision == other.suggestionDecision &&
-          snoozedUntil == other.snoozedUntil;
+          suggestionDecisionDay == other.suggestionDecisionDay &&
+          snoozedUntil == other.snoozedUntil &&
+          addedDay == other.addedDay;
 
   @override
   int get hashCode => Object.hash(
@@ -261,7 +323,9 @@ class Medication {
     nextDayScheduledMinute,
     nextDayScheduleEffectiveDay,
     suggestionDecision,
+    suggestionDecisionDay,
     snoozedUntil,
+    addedDay,
   );
 
   @override
@@ -296,7 +360,8 @@ class DoseConfirmation {
   /// Confirmation offset in minutes relative to scheduled time on that date.
   int get delayMinutes {
     final scheduledMinutes = scheduledHour * 60 + scheduledMinute;
-    final actualMinutes = recordedAt.hour * 60 + recordedAt.minute;
+    final actual = recordedAt.toLocal();
+    final actualMinutes = actual.hour * 60 + actual.minute;
     return actualMinutes - scheduledMinutes;
   }
 
@@ -379,10 +444,14 @@ class ReminderTimeSuggestion {
   /// Banner subtitle on C3: `"Usually confirmed around 14:30"`
   String get shortReason => 'Usually confirmed around $suggestedTimeLabel';
 
-  /// Dialog body on C3a.
-  String get detailMessage =>
-      '$elderName has confirmed $medicationName around $suggestedTimeLabel '
-      'all week. From tomorrow, GranPal will remind him at $suggestedTimeLabel.';
+  /// Dialog body on C3a. Figma says "all week"; with fewer than seven days
+  /// of confirmations the app names the number of days instead.
+  String get detailMessage {
+    final days = sampleCount >= 7 ? 'all week' : 'on $sampleCount days';
+    return '$elderName has confirmed $medicationName around '
+        '$suggestedTimeLabel $days. From tomorrow, GranPal will remind him at '
+        '$suggestedTimeLabel.';
+  }
 
   @override
   bool operator ==(Object other) =>

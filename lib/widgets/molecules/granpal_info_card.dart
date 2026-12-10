@@ -18,36 +18,34 @@ enum InfoCardTone {
 class GranPalInfoCard extends StatelessWidget {
   const GranPalInfoCard({
     super.key,
-    required this.overline,
+    this.overline,
     required this.title,
     required this.subtitle,
     required this.icon,
     this.tone = InfoCardTone.neutral,
     this.trailing,
+    this.footer,
     this.largeText = false,
+    this.onTap,
   });
 
-  final String overline;
+  /// Small top line; Figma leaves it out on some cards (E5, call 112).
+  final String? overline;
   final String title;
   final String subtitle;
   final IconData icon;
   final InfoCardTone tone;
   final Widget? trailing;
+
+  /// Optional widget under the subtitle, such as a Status Badge on C3.
+  final Widget? footer;
   final bool largeText;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final border = tone == InfoCardTone.neutral
-        ? Border.all(color: GranPalColors.borderSubtle)
-        : null;
-
-    return Container(
+    final content = Padding(
       padding: const EdgeInsets.all(GranPalSpacing.space16),
-      decoration: BoxDecoration(
-        color: tone.background,
-        borderRadius: BorderRadius.circular(GranPalRadii.radius16),
-        border: border,
-      ),
       child: Row(
         children: [
           Icon(icon, size: GranPalSizes.icon, color: tone.iconColor),
@@ -56,13 +54,15 @@ class GranPalInfoCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  overline,
-                  style: GranPalTextStyles.overline.copyWith(
-                    color: GranPalColors.textSecondary,
+                if (overline case final top?) ...[
+                  Text(
+                    top,
+                    style: GranPalTextStyles.overline.copyWith(
+                      color: GranPalColors.textSecondary,
+                    ),
                   ),
-                ),
-                const SizedBox(height: GranPalSpacing.space4),
+                  const SizedBox(height: GranPalSpacing.space4),
+                ],
                 Text(
                   title,
                   style: GranPalTextStyles.title.copyWith(
@@ -78,6 +78,10 @@ class GranPalInfoCard extends StatelessWidget {
                               : GranPalTextStyles.bodyDefault)
                           .copyWith(color: GranPalColors.textSecondary),
                 ),
+                if (footer case final Widget below) ...[
+                  const SizedBox(height: GranPalSpacing.space8),
+                  below,
+                ],
               ],
             ),
           ),
@@ -87,6 +91,22 @@ class GranPalInfoCard extends StatelessWidget {
           ],
         ],
       ),
+    );
+    return Material(
+      color: tone.background,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GranPalRadii.radius16),
+        side: tone == InfoCardTone.neutral
+            ? const BorderSide(color: GranPalColors.borderSubtle)
+            : BorderSide.none,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: onTap == null
+          ? content
+          : Semantics(
+              button: true,
+              child: InkWell(onTap: onTap, child: content),
+            ),
     );
   }
 }

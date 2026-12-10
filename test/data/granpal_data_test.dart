@@ -248,7 +248,124 @@ void main() {
     );
   });
 
+  group('F14 answer lasts one day (review fix B2, B3)', () {
+    test(
+      'Keep shows its note on that day only, then only new late doses count',
+      () async {
+        var now = DateTime(2026, 12, 9, 14, 5);
+        final repo = GranPalRepository(
+          InMemoryGranPalDatabase(),
+          clock: () => now,
+        );
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        Medication vitaminD() => repo.activeMedications.singleWhere(
+          (med) => med.id == 'med_vitamin_d',
+        );
+
+        await repo.dismissReminderSuggestion('med_vitamin_d');
+        expect(vitaminD().suggestionOutcomeNote, 'Reminder stays at 14:00');
+        expect(repo.reminderSuggestions, isEmpty);
+
+        // Next day: the note is gone and the old late doses no longer count.
+        now = DateTime(2026, 12, 10, 9);
+        await repo.refreshForNewDay();
+        expect(vitaminD().suggestionOutcomeNote, isNull);
+        expect(vitaminD().suggestionDecision, ReminderSuggestionDecision.none);
+        expect(repo.reminderSuggestions, isEmpty);
+
+        // Three more late days after the answer bring a new suggestion.
+        for (final day in [10, 11, 12]) {
+          now = DateTime(2026, 12, day, 9);
+          await repo.refreshForNewDay();
+          now = DateTime(2026, 12, day, 14, 30);
+          await repo.confirmDose('med_vitamin_d');
+          if (day < 12) expect(repo.reminderSuggestions, isEmpty);
+        }
+        final suggestion = repo.reminderSuggestions.single;
+        expect(suggestion.suggestedTimeLabel, '14:30');
+        expect(suggestion.sampleCount, 3);
+        expect(
+          suggestion.detailMessage,
+          'Grandpa has confirmed Vitamin D around 14:30 on 3 days. '
+          'From tomorrow, GranPal will remind him at 14:30.',
+        );
+      },
+    );
+
+    test('Use 14:30 does not suggest again from doses before it', () async {
+      var now = DateTime(2026, 12, 9, 14, 5);
+      final repo = GranPalRepository(
+        InMemoryGranPalDatabase(),
+        clock: () => now,
+      );
+      addTearDown(repo.dispose);
+      await repo.initialize();
+      await repo.acceptReminderSuggestion(repo.reminderSuggestions.single);
+
+      now = DateTime(2026, 12, 10, 9);
+      await repo.refreshForNewDay();
+      final vitaminD = repo.activeMedications.singleWhere(
+        (med) => med.id == 'med_vitamin_d',
+      );
+      expect(vitaminD.formattedTime, '14:30');
+      expect(vitaminD.suggestionDecision, ReminderSuggestionDecision.none);
+      // The doses that led to 14:30 were 30 min late against 14:00; they
+      // must not now suggest 15:00.
+      expect(repo.reminderSuggestions, isEmpty);
+    });
+  });
+
   group('Medication flow & F14 adaptive reminder timing', () {
+    test(
+      'F14 samples distinct days and early responses reduce the average delay',
+      () async {
+        final database = InMemoryGranPalDatabase();
+        final now = DateTime(2026, 12, 9, 18);
+        final repo = GranPalRepository(database, clock: () => now);
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        final medication = await repo.addMedication(
+          name: 'Test medication',
+          dosage: '1 tablet',
+          scheduledHour: 14,
+          scheduledMinute: 0,
+        );
+        var index = 0;
+        Future<void> record(int day, int hour, int minute) =>
+            database.insertDoseConfirmation(
+              DoseConfirmation(
+                id: 'test-confirmation-${index++}',
+                medicationId: medication.id,
+                elderId: medication.elderId,
+                scheduledHour: 14,
+                scheduledMinute: 0,
+                recordedAt: DateTime(2026, 12, day, hour, minute),
+              ),
+            );
+        ReminderTimeSuggestion? suggestion() => repo.reminderSuggestions
+            .where((item) => item.medicationId == medication.id)
+            .firstOrNull;
+
+        await record(6, 14, 32);
+        await record(6, 14, 35);
+        await record(6, 14, 36);
+        await record(7, 14, 32);
+        await repo.initialize();
+        expect(suggestion(), isNull);
+
+        await record(8, 13, 30);
+        await record(8, 14, 30);
+        await repo.initialize();
+        expect(suggestion(), isNull);
+
+        await record(9, 14, 35);
+        await repo.initialize();
+        expect(suggestion()?.sampleCount, 4);
+        expect(suggestion()?.suggestedTimeLabel, '14:15');
+      },
+    );
+
     test('concurrent and repeated confirmation records one dose', () async {
       final repo = await createRepo();
       addTearDown(repo.dispose);
@@ -423,6 +540,16 @@ void main() {
         expect(repo.activeEmergencyAlert?.id, sos.id);
         expect(sos.deliveries.length, 2);
         expect(sos.deliveries.first.status, DeliveryStatus.sending);
+
+        // One emergency at a time: a fall or the caregiver demo alert while
+        // the SOS is open returns the same alert.
+        final alertCount = repo.activeElderAlerts.length;
+        final again = await repo.triggerSos(
+          type: AlertType.possibleFallNoResponse,
+        );
+        expect(again.id, sos.id);
+        expect(repo.activeElderAlerts.length, alertCount);
+        expect(repo.activeElderAlerts.where((a) => a.isActive), hasLength(1));
 
         await repo.updateAlertDeliveries(
           sos.id,

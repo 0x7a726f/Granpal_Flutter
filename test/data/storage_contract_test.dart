@@ -1,0 +1,280 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:granpal/data/data.dart';
+import 'package:granpal/data/models/medication_day.dart';
+import 'package:granpal/data/repositories/sqflite_granpal_database.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+/// The same storage checks run on the in-memory copy (tests, web preview)
+/// and on the real SQLite code used on Android, through the desktop SQLite
+/// engine from `sqflite_common_ffi`.
+abstract class _Storage {
+  GranPalDatabase open();
+
+  /// Simulates closing and reopening the app.
+  Future<GranPalDatabase> reopen();
+  Future<void> dispose();
+}
+
+class _InMemoryStorage implements _Storage {
+  final _database = InMemoryGranPalDatabase();
+
+  @override
+  GranPalDatabase open() => _database;
+
+  @override
+  Future<GranPalDatabase> reopen() async => _database;
+
+  @override
+  Future<void> dispose() async {}
+}
+
+class _SqliteStorage implements _Storage {
+  _SqliteStorage(this.path);
+
+  final String path;
+
+  @override
+  GranPalDatabase open() =>
+      SqfliteGranPalDatabase(path: path, factory: databaseFactoryFfi);
+
+  @override
+  Future<GranPalDatabase> reopen() async {
+    await (await databaseFactoryFfi.openDatabase(path)).close();
+    return open();
+  }
+
+  @override
+  Future<void> dispose() => databaseFactoryFfi.deleteDatabase(path);
+}
+
+// Thursday 10 Dec 2026, 13:00.
+final _thursday = DateTime(2026, 12, 10, 13);
+
+Future<GranPalRepository> _repo(GranPalDatabase database, DateTime now) async {
+  final repository = GranPalRepository(database, clock: () => now);
+  await repository.initialize();
+  return repository;
+}
+
+void main() {
+  sqfliteFfiInit();
+  late Directory folder;
+
+  setUp(() async {
+    folder = await Directory.systemTemp.createTemp('granpal_storage_');
+  });
+  tearDown(() => folder.delete(recursive: true));
+
+  final makers = <_Storage Function()>[
+    _InMemoryStorage.new,
+    () => _SqliteStorage('${folder.path}/granpal.db'),
+  ];
+
+  for (final (index, make) in makers.indexed) {
+    final label = index == 0 ? 'in-memory' : 'real SQLite';
+    group('Storage on $label', () {
+      late _Storage storage;
+      setUp(() => storage = make());
+      tearDown(() => storage.dispose());
+
+      test('a saved medication is still there after reopening', () async {
+        var repository = await _repo(storage.open(), _thursday);
+        final saved = await repository.addMedication(
+          name: 'Calcium',
+          dosage: '2 tablets',
+          scheduledHour: 19,
+          scheduledMinute: 45,
+          frequency: MedicationFrequency.weekly,
+        );
+
+        repository = await _repo(await storage.reopen(), _thursday);
+        final reloaded = repository.activeMedications.singleWhere(
+          (medication) => medication.id == saved.id,
+        );
+        expect(reloaded, saved);
+        expect(reloaded.addedDay, 20261210);
+        expect(reloaded.dosageAndFrequency, '2 tablets · Weekly on Thursday');
+      });
+
+      test('medications sort by time and alerts newest first', () async {
+        final repository = await _repo(storage.open(), _thursday);
+        await repository.addMedication(
+          name: 'Calcium',
+          dosage: '1 tablet',
+          scheduledHour: 11,
+          scheduledMinute: 30,
+        );
+        expect(repository.activeMedications.map((m) => m.formattedTime), [
+          '08:00',
+          '11:30',
+          '14:00',
+          '20:00',
+        ]);
+        final times = repository.activeElderAlerts.map((a) => a.timestamp);
+        expect(times.toList(), [...times]..sort((a, b) => b.compareTo(a)));
+      });
+
+      test('reset brings back the demo data and S0', () async {
+        final repository = await _repo(storage.open(), _thursday);
+        await repository.selectRole(AppRole.caregiver);
+        await repository.addMedication(
+          name: 'Calcium',
+          dosage: '1 tablet',
+          scheduledHour: 11,
+          scheduledMinute: 30,
+        );
+        await repository.resetDemoData();
+        expect(repository.activeMedications.map((m) => m.name), [
+          'Morning medication',
+          'Vitamin D',
+          'Evening medication',
+        ]);
+        expect(repository.settings.selectedRole, isNull);
+        expect(repository.activeMedications.map((m) => m.addedDay).toSet(), {
+          GranPalDemoConstants.seedMedicationAddedDay,
+        });
+      });
+
+      test(
+        'a new day clears today’s confirmations but keeps history',
+        () async {
+          final database = storage.open();
+          var repository = await _repo(database, DateTime(2026, 12, 10, 14, 5));
+          final vitaminD = repository.activeMedications[1];
+          await repository.confirmDose(vitaminD.id);
+          final history = repository.doseConfirmations.length;
+
+          repository = await _repo(database, DateTime(2026, 12, 11, 9));
+          final nextDay = repository.activeMedications[1];
+          expect(nextDay.todayStatus, MedicationStatus.upcoming);
+          expect(nextDay.todayConfirmedAt, isNull);
+          expect(repository.doseConfirmations.length, history);
+        },
+      );
+
+      test('an Upcoming dose reads as Pending once its time passes', () async {
+        final database = storage.open();
+        var repository = await _repo(database, DateTime(2026, 12, 10, 13));
+        expect(
+          repository.activeMedications[1].todayStatus,
+          MedicationStatus.upcoming,
+        );
+        // Same day, later: nothing was saved in between.
+        repository = await _repo(database, DateTime(2026, 12, 10, 19, 45));
+        expect(
+          repository.activeMedications[1].todayStatus,
+          MedicationStatus.pending,
+        );
+        expect(repository.nextMedication?.name, 'Vitamin D');
+      });
+
+      test(
+        'a Weekly medication shows and reminds only on its weekday',
+        () async {
+          final database = storage.open();
+          var repository = await _repo(database, _thursday);
+          final weekly = await repository.addMedication(
+            name: 'Calcium',
+            dosage: '1 tablet',
+            scheduledHour: 9,
+            scheduledMinute: 0,
+            frequency: MedicationFrequency.weekly,
+          );
+          // Added at 13:00, after its 09:00 time: due today.
+          expect(
+            repository.unconfirmedMedications.map((m) => m.id),
+            contains(weekly.id),
+          );
+
+          // Friday: not in today's schedule, so no card and no reminder.
+          repository = await _repo(database, DateTime(2026, 12, 11, 10));
+          expect(
+            repository.activeMedications.map((m) => m.id),
+            isNot(contains(weekly.id)),
+          );
+          expect(repository.nextElderReminder?.id, isNot(weekly.id));
+
+          // Next Thursday: back, due after 09:00.
+          repository = await _repo(database, DateTime(2026, 12, 17, 10));
+          final back = repository.activeMedications.singleWhere(
+            (m) => m.id == weekly.id,
+          );
+          expect(back.todayStatus, MedicationStatus.pending);
+        },
+      );
+    });
+  }
+
+  test('upgrading a version 1 database keeps its data', () async {
+    final path = '${folder.path}/old.db';
+    final storage = _SqliteStorage(path);
+    addTearDown(storage.dispose);
+    final repository = await _repo(storage.open(), _thursday);
+    await repository.addMedication(
+      name: 'Calcium',
+      dosage: '1 tablet',
+      scheduledHour: 9,
+      scheduledMinute: 0,
+      frequency: MedicationFrequency.weekly,
+    );
+
+    // Turn the file back into the Stage 0–8 layout (version 1).
+    final raw = await databaseFactoryFfi.openDatabase(path);
+    await raw.execute('ALTER TABLE medications DROP COLUMN added_day');
+    await raw.execute(
+      'ALTER TABLE medications DROP COLUMN suggestion_decision_day',
+    );
+    await raw.setVersion(1);
+    await raw.close();
+
+    final upgradeDay = DateTime(2026, 12, 12, 10);
+    final upgraded = SqfliteGranPalDatabase(
+      path: path,
+      factory: databaseFactoryFfi,
+    );
+    await upgraded.initialize(referenceTime: upgradeDay);
+    final medications = await upgraded.getMedications();
+    expect(medications.map((m) => m.name), contains('Calcium'));
+    expect(medications, hasLength(4));
+    expect(medications.map((m) => m.addedDay).toSet(), {
+      medicationDayKey(upgradeDay),
+    });
+    final check = await databaseFactoryFfi.openDatabase(path);
+    expect(await check.getVersion(), SqfliteGranPalDatabase.schemaVersion);
+  });
+
+  test('upgrading a version 2 database dates earlier F14 answers', () async {
+    final path = '${folder.path}/v2.db';
+    final storage = _SqliteStorage(path);
+    addTearDown(storage.dispose);
+    final repository = await _repo(storage.open(), _thursday);
+    await repository.dismissReminderSuggestion('med_vitamin_d');
+
+    // Turn the file back into the 9 Dec layout (version 2).
+    final raw = await databaseFactoryFfi.openDatabase(path);
+    await raw.execute(
+      'ALTER TABLE medications DROP COLUMN suggestion_decision_day',
+    );
+    await raw.setVersion(2);
+    await raw.close();
+
+    final upgradeDay = DateTime(2026, 12, 12, 10);
+    final upgraded = SqfliteGranPalDatabase(
+      path: path,
+      factory: databaseFactoryFfi,
+    );
+    await upgraded.initialize(referenceTime: upgradeDay);
+    final medications = await upgraded.getMedications();
+    final vitaminD = medications.singleWhere((m) => m.id == 'med_vitamin_d');
+    expect(vitaminD.suggestionDecisionDay, medicationDayKey(upgradeDay));
+    expect(
+      medications
+          .where((m) => m.id != 'med_vitamin_d')
+          .map((m) => m.suggestionDecisionDay)
+          .toSet(),
+      {null},
+    );
+  });
+}

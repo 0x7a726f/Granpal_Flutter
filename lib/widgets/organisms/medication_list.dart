@@ -14,12 +14,14 @@ class MedicationList extends StatelessWidget {
     required this.elderName,
     required this.onAddMedication,
     this.suggestion,
+    this.onSuggestionTap,
   });
 
   final List<Medication> medications;
   final String elderName;
   final VoidCallback onAddMedication;
   final ReminderTimeSuggestion? suggestion;
+  final VoidCallback? onSuggestionTap;
 
   @override
   Widget build(BuildContext context) {
@@ -43,6 +45,7 @@ class MedicationList extends StatelessWidget {
             title: item.title,
             subtitle: item.shortReason,
             icon: Icons.history,
+            onTap: onSuggestionTap,
             trailing: const Icon(
               Icons.chevron_right,
               color: GranPalColors.textSecondary,

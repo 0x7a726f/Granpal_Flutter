@@ -1,0 +1,474 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:granpal/data/data.dart';
+import 'package:granpal/main.dart';
+import 'package:granpal/theme/theme.dart';
+import 'package:granpal/widgets/atoms/granpal_action_button.dart';
+import 'package:granpal/widgets/atoms/sos_hold_button.dart';
+import 'package:granpal/widgets/molecules/granpal_countdown.dart';
+import 'package:granpal/widgets/organisms/granpal_action_dialog.dart';
+import 'package:material_ui/material_ui.dart';
+
+final _now = DateTime(2026, 12, 9, 14, 5);
+
+Future<InMemoryGranPalDatabase> _launchAsElder(
+  WidgetTester tester, {
+  InMemoryGranPalDatabase? storage,
+}) async {
+  await tester.binding.setSurfaceSize(const Size(412, 917));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  final database = storage ?? InMemoryGranPalDatabase();
+  await database.initialize(referenceTime: _now);
+  await database.saveSettings(const AppSettings(selectedRole: AppRole.elder));
+  await tester.pumpWidget(GranPalApp(database: database, clock: () => _now));
+  await tester.pumpAndSettle();
+  return database;
+}
+
+Future<void> _tap(WidgetTester tester, String label) async {
+  final target = find.text(label).hitTestable();
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _triggerFall(WidgetTester tester) async {
+  await tester.longPress(find.text('GranPal'));
+  await tester.pumpAndSettle();
+  await _tap(tester, 'Trigger fall');
+  expect(find.text('Are you okay?'), findsOneWidget);
+}
+
+Future<void> _holdSos(WidgetTester tester) async {
+  final sos = find.byType(SosHoldButton);
+  await tester.ensureVisible(sos);
+  await tester.pumpAndSettle();
+  final hold = await tester.startGesture(tester.getCenter(sos));
+  await tester.pump(GranPalDemoConstants.sosHoldDuration);
+  await hold.up();
+  await tester.pumpAndSettle();
+  expect(find.text('Help is on the way'), findsOneWidget);
+}
+
+Future<void> _openListeningBar(WidgetTester tester) async {
+  await tester.ensureVisible(find.text('Listening…'));
+  await tester.pumpAndSettle();
+  await _tap(tester, 'Listening…');
+}
+
+Future<AlertEvent> _activeAlert(InMemoryGranPalDatabase database) async =>
+    (await database.getAlerts()).singleWhere((alert) => alert.isActive);
+
+final _voiceDialog = find.byWidgetPredicate(
+  (widget) => widget is GranPalVoiceReplyDialog,
+);
+
+class _DelayedDeliveryDatabase extends InMemoryGranPalDatabase {
+  final allowDeliveryWrite = Completer<void>();
+  bool deliveryWriteStarted = false;
+
+  @override
+  Future<void> upsertAlert(AlertEvent alert) async {
+    if (alert.isActive &&
+        alert.deliveries.any(
+          (receipt) => receipt.status == DeliveryStatus.delivered,
+        )) {
+      deliveryWriteStarted = true;
+      await allowDeliveryWrite.future;
+    }
+    await super.upsertAlert(alert);
+  }
+}
+
+void main() {
+  testWidgets('a short tap, early release and moving away leave SOS idle', (
+    tester,
+  ) async {
+    final database = await _launchAsElder(tester);
+    final sos = find.byType(SosHoldButton);
+    await tester.ensureVisible(sos);
+    await tester.pumpAndSettle();
+
+    await tester.tap(sos);
+    await tester.pump(const Duration(seconds: 2));
+    final early = await tester.startGesture(tester.getCenter(sos));
+    await tester.pump(const Duration(milliseconds: 1900));
+    await early.up();
+    await tester.pump(const Duration(seconds: 1));
+
+    final moved = await tester.startGesture(tester.getCenter(sos));
+    await tester.pump(const Duration(milliseconds: 800));
+    await moved.moveBy(const Offset(150, 0));
+    await tester.pump(const Duration(seconds: 2));
+    await moved.up();
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
+      findsOneWidget,
+    );
+    expect(find.text('SOS sent'), findsNothing);
+    expect(
+      (await database.getAlerts()).where((alert) => alert.isActive),
+      isEmpty,
+    );
+  });
+
+  testWidgets(
+    'held SOS progresses, offers simulated 112, and cancels its alert',
+    (tester) async {
+      final database = await _launchAsElder(tester);
+      final sos = find.byType(SosHoldButton);
+      await tester.ensureVisible(sos);
+      await tester.pumpAndSettle();
+      final hold = await tester.startGesture(tester.getCenter(sos));
+      await tester.pump(const Duration(milliseconds: 1999));
+      expect(find.text('SOS sent'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 1));
+      await hold.up();
+      await tester.pumpAndSettle();
+
+      expect(find.text('SOS sent'), findsOneWidget);
+      expect(find.text('Near Syntagma, Athens'), findsOneWidget);
+      final started = await _activeAlert(database);
+      expect(started.type, AlertType.sosSent);
+      expect(started.deliveries.map((receipt) => receipt.status), [
+        DeliveryStatus.sending,
+        DeliveryStatus.sending,
+      ]);
+
+      // Figma Contact Row prototype: 1 s to Delivered, then 2 s to Seen.
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('Delivered'), findsNWidgets(2));
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.text('Seen'), findsNWidgets(2));
+      final seen = await _activeAlert(database);
+      expect(seen.id, started.id);
+      expect(
+        seen.deliveries.every(
+          (receipt) => receipt.status == DeliveryStatus.seen,
+        ),
+        isTrue,
+      );
+
+      await _tap(tester, 'Call 112 (simulation)');
+      expect(find.text('Call simulation'), findsOneWidget);
+      expect(find.text('Calling 112'), findsOneWidget);
+      expect(find.text('Simulated call'), findsOneWidget);
+      await _tap(tester, 'End call');
+      expect(find.text('SOS sent'), findsOneWidget);
+
+      await _tap(tester, 'Cancel – I’m fine');
+      expect(find.text('Cancel the alert?'), findsOneWidget);
+      expect(
+        find.text('We will tell Maria and Nikos that you are fine.'),
+        findsOneWidget,
+      );
+      await _tap(tester, 'No, keep the alert');
+      expect((await _activeAlert(database)).id, started.id);
+      await _tap(tester, 'Cancel – I’m fine');
+      await _tap(tester, "Yes, I'm fine");
+      await tester.pump(const Duration(seconds: 5));
+
+      expect(
+        find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
+        findsOneWidget,
+      );
+      final alerts = await database.getAlerts();
+      expect(alerts.where((alert) => alert.isActive), isEmpty);
+      final cancelled = alerts.singleWhere((alert) => alert.id == started.id);
+      expect(cancelled.type, AlertType.sosCancelled);
+      expect(cancelled.title, 'False alarm');
+    },
+  );
+
+  testWidgets('fall voice reply can mark the elder okay before timeout', (
+    tester,
+  ) async {
+    final database = await _launchAsElder(tester);
+    await _triggerFall(tester);
+    await _openListeningBar(tester);
+    expect(_voiceDialog, findsOneWidget);
+    expect(find.text('Voice response'), findsOneWidget);
+    expect(
+      find.text('Choose the phrase to simulate your reply.'),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: _voiceDialog, matching: find.text('Help')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.descendant(of: _voiceDialog, matching: find.text("I'm OK")),
+    );
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 20));
+
+    expect(
+      find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
+      findsOneWidget,
+    );
+    final alerts = await database.getAlerts();
+    expect(alerts.where((alert) => alert.isActive), isEmpty);
+    expect(
+      alerts.any(
+        (alert) =>
+            alert.type == AlertType.possibleFallOk && alert.timestamp == _now,
+      ),
+      isTrue,
+    );
+  });
+
+  testWidgets(
+    'fall timeout dismisses voice reply and persists one active alert',
+    (tester) async {
+      final database = await _launchAsElder(tester);
+      await _triggerFall(tester);
+      await _openListeningBar(tester);
+      expect(_voiceDialog, findsOneWidget);
+      await tester.pump(const Duration(seconds: 18));
+      expect(find.text('SOS sent'), findsNothing);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+
+      expect(find.text('SOS sent'), findsOneWidget);
+      expect(_voiceDialog, findsNothing);
+      expect(find.text('Help is on the way'), findsOneWidget);
+      final alert = await _activeAlert(database);
+      expect(alert.type, AlertType.possibleFallNoResponse);
+      expect(alert.location?.label, 'Near Syntagma, Athens');
+      expect(alert.deliveries, hasLength(2));
+    },
+  );
+
+  testWidgets('medication voice choices use the same confirmation handler', (
+    tester,
+  ) async {
+    final database = await _launchAsElder(tester);
+    await _tap(tester, 'Open reminder');
+    expect(find.text('Say “I’ve taken it” or “Later”'), findsOneWidget);
+    await _openListeningBar(tester);
+    expect(
+      find.descendant(of: _voiceDialog, matching: find.text('Later')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.descendant(of: _voiceDialog, matching: find.text("I've taken it")),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
+      findsOneWidget,
+    );
+    final medication = (await database.getMedications()).singleWhere(
+      (item) => item.id == 'med_vitamin_d',
+    );
+    expect(medication.todayStatus, MedicationStatus.confirmed);
+    expect(medication.todayConfirmedAt, _now);
+  });
+
+  testWidgets('cancelling waits for an in-flight delivery write', (
+    tester,
+  ) async {
+    final database = _DelayedDeliveryDatabase();
+    await _launchAsElder(tester, storage: database);
+    await _triggerFall(tester);
+    await _tap(tester, 'I need help');
+    final started = await _activeAlert(database);
+
+    await tester.pump(const Duration(seconds: 1));
+    expect(database.deliveryWriteStarted, isTrue);
+    await _tap(tester, 'Cancel – I’m fine');
+    await _tap(tester, "Yes, I'm fine");
+    expect(find.text('SOS sent'), findsOneWidget);
+
+    database.allowDeliveryWrite.complete();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 4));
+    final cancelled = (await database.getAlerts()).singleWhere(
+      (alert) => alert.id == started.id,
+    );
+    // It started as a fall ("I need help"), so C10 still calls it a fall.
+    expect(cancelled.type, AlertType.fallCancelled);
+    expect(cancelled.isActive, isFalse);
+    expect(
+      find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a fall during an active SOS reuses the open alert', (
+    tester,
+  ) async {
+    final database = await _launchAsElder(tester);
+    await _holdSos(tester);
+    final first = await _activeAlert(database);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('View active SOS'), findsOneWidget);
+
+    await _triggerFall(tester);
+    await _tap(tester, 'I need help');
+    expect((await _activeAlert(database)).id, first.id);
+
+    await _tap(tester, 'Cancel – I’m fine');
+    await _tap(tester, "Yes, I'm fine");
+    expect(
+      find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
+      findsOneWidget,
+    );
+    expect(find.text('View active SOS'), findsNothing);
+    expect(
+      (await database.getAlerts()).where((alert) => alert.isActive),
+      isEmpty,
+    );
+  });
+
+  testWidgets('receipts keep advancing after Android Back leaves E5', (
+    tester,
+  ) async {
+    final database = await _launchAsElder(tester);
+    await _holdSos(tester);
+    expect(find.byType(BackButton), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
+      findsOneWidget,
+    );
+
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    final alert = await _activeAlert(database);
+    expect(
+      alert.deliveries.every(
+        (receipt) => receipt.status == DeliveryStatus.seen,
+      ),
+      isTrue,
+    );
+    await tester.ensureVisible(find.text('View active SOS'));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'View active SOS');
+    expect(find.text('Seen'), findsNWidgets(2));
+  });
+
+  testWidgets('E2 and E5 put the urgent action first, as in Figma', (
+    tester,
+  ) async {
+    await _launchAsElder(tester);
+    await _triggerFall(tester);
+    expect(find.text('Possible fall detected'), findsOneWidget);
+    expect(
+      find.text('If you do not answer, we will alert Maria and Nikos.'),
+      findsOneWidget,
+    );
+    final help = tester.widget<GranPalActionButton>(
+      find.widgetWithText(GranPalActionButton, 'I need help'),
+    );
+    final ok = tester.widget<GranPalActionButton>(
+      find.widgetWithText(GranPalActionButton, "I'm OK"),
+    );
+    expect(help.style, ActionButtonStyle.emergency);
+    expect(ok.style, ActionButtonStyle.secondary);
+    expect(
+      tester.getTopLeft(find.text('I need help')).dy,
+      lessThan(tester.getTopLeft(find.text("I'm OK")).dy),
+    );
+
+    await _tap(tester, 'I need help');
+    final call112 = find.widgetWithText(
+      GranPalActionButton,
+      'Call 112 (simulation)',
+    );
+    final callMaria = find.widgetWithText(GranPalActionButton, 'Call Maria');
+    final cancel = find.widgetWithText(
+      GranPalActionButton,
+      'Cancel – I’m fine',
+    );
+    expect(
+      tester.widget<GranPalActionButton>(call112).style,
+      ActionButtonStyle.emergency,
+    );
+    expect(
+      tester.widget<GranPalActionButton>(callMaria).style,
+      ActionButtonStyle.secondary,
+    );
+    expect(
+      tester.widget<GranPalActionButton>(cancel).style,
+      ActionButtonStyle.tertiary,
+    );
+    final top112 = tester.getTopLeft(call112).dy;
+    final topMaria = tester.getTopLeft(callMaria).dy;
+    expect(top112, lessThan(topMaria));
+    expect(topMaria, lessThan(tester.getTopLeft(cancel).dy));
+    expect(find.text('Your location was shared'), findsOneWidget);
+  });
+
+  testWidgets('the countdown turns urgent for the last 5 seconds', (
+    tester,
+  ) async {
+    await _launchAsElder(tester);
+    await _triggerFall(tester);
+    expect(find.text('20 seconds left'), findsOneWidget);
+    Text label() => tester.widget<Text>(
+      find.descendant(
+        of: find.byType(GranPalCountdown),
+        matching: find.byType(Text),
+      ),
+    );
+    expect(label().style?.color, GranPalColors.textPrimary);
+
+    await tester.pump(const Duration(seconds: 15));
+    expect(find.text('5 seconds left'), findsOneWidget);
+    expect(label().style?.color, GranPalColors.statusDanger);
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.text('1 second left'), findsOneWidget);
+    await _tap(tester, "I'm OK");
+  });
+
+  testWidgets('SOS shows Keep holding and fits at 200% text', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _launchAsElder(tester);
+    final sos = find.byType(SosHoldButton);
+    await tester.scrollUntilVisible(
+      sos,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Hold 2 seconds'), findsOneWidget);
+
+    final hold = await tester.startGesture(tester.getCenter(sos));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Keep holding'), findsOneWidget);
+    final circle = tester.widget<DecoratedBox>(
+      find.descendant(of: sos, matching: find.byType(DecoratedBox)).first,
+    );
+    expect(
+      (circle.decoration as BoxDecoration).color,
+      GranPalColors.emergencyPressed,
+    );
+    await hold.up();
+    await tester.pumpAndSettle();
+    expect(find.text('Hold 2 seconds'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('accessible SOS names who will be alerted', (tester) async {
+    await _launchAsElder(tester);
+    tester
+        .widget<SosHoldButton>(find.byType(SosHoldButton))
+        .onAccessibleActivate();
+    await tester.pumpAndSettle();
+    expect(find.text('Send SOS to Maria and Nikos?'), findsOneWidget);
+    await _tap(tester, 'Go back');
+    expect(
+      find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
+      findsOneWidget,
+    );
+  });
+}
