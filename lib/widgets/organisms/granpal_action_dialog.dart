@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../theme/theme.dart';
 import '../atoms/granpal_action_button.dart';
-import '../molecules/granpal_listening_bar.dart';
 
 /// A themed confirmation or choice dialog with full-width action buttons.
 class GranPalActionDialog<T> extends StatelessWidget {
@@ -46,9 +45,11 @@ class GranPalActionDialog<T> extends StatelessWidget {
                 const SizedBox(height: GranPalSpacing.space8),
                 Text(
                   body,
-                  style: elderSized
-                      ? GranPalTextStyles.bodyLarge
-                      : GranPalTextStyles.bodyDefault,
+                  style:
+                      (elderSized
+                              ? GranPalTextStyles.bodyLarge
+                              : GranPalTextStyles.bodyDefault)
+                          .copyWith(color: GranPalColors.textSecondary),
                 ),
               ],
               if (content case final element?) ...[
@@ -77,7 +78,8 @@ class GranPalActionDialog<T> extends StatelessWidget {
   }
 }
 
-/// The demonstration uses explicit choices in place of speech input.
+/// Voice response simulation (Figma E2 198:1605, E4 198:1607): until speech
+/// input arrives in Stage 11, Grandpa picks the phrase he would say.
 class GranPalVoiceReplyDialog<T> extends StatelessWidget {
   const GranPalVoiceReplyDialog({super.key, required this.choices});
 
@@ -86,10 +88,8 @@ class GranPalVoiceReplyDialog<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GranPalActionDialog<T>(
-      title: 'Voice reply demo',
-      content: const GranPalListeningBar(
-        label: 'Choose a response to simulate speech.',
-      ),
+      title: 'Voice response',
+      message: 'Choose the phrase to simulate your reply.',
       choices: choices,
       elderSized: true,
     );

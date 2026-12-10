@@ -15,6 +15,7 @@ import 'screens/elder/sos_sent_screen.dart';
 import 'screens/shared/demo_controls.dart';
 import 'screens/shared/contact_actions.dart';
 import 'screens/shared/role_selection_screen.dart';
+import 'services/sos_delivery_simulator.dart';
 import 'theme/theme.dart';
 import 'widgets/organisms/granpal_action_dialog.dart';
 
@@ -42,6 +43,7 @@ class GranPalApp extends StatefulWidget {
 
 class _GranPalAppState extends State<GranPalApp> {
   late final GranPalRepository _repository;
+  late final SosDeliverySimulator _deliveries;
   late final Future<void> _loaded;
   late final AppLifecycleListener _lifecycle;
   late final DateTime Function() _clock;
@@ -56,6 +58,7 @@ class _GranPalAppState extends State<GranPalApp> {
       widget.database ?? InMemoryGranPalDatabase(),
       clock: _clock,
     );
+    _deliveries = SosDeliverySimulator(_repository);
     _loaded = _repository.initialize();
     _lifecycle = AppLifecycleListener(onResume: _checkMedicationDay);
     _scheduleMidnightRefresh();
@@ -65,6 +68,7 @@ class _GranPalAppState extends State<GranPalApp> {
   void dispose() {
     _midnightTimer?.cancel();
     _lifecycle.dispose();
+    _deliveries.dispose();
     _repository.dispose();
     super.dispose();
   }
@@ -161,7 +165,9 @@ class _GranPalAppState extends State<GranPalApp> {
       AlertEvent? alert;
       if (checkForFall) {
         final response = await navigator.push<FallResponse>(
-          MaterialPageRoute(builder: (_) => const FallCheckScreen()),
+          MaterialPageRoute(
+            builder: (_) => FallCheckScreen(alertRecipients: _alertRecipients),
+          ),
         );
         if (!context.mounted || response == null) return;
         if (response == FallResponse.okay) {
@@ -180,10 +186,13 @@ class _GranPalAppState extends State<GranPalApp> {
           _repository.activeEmergencyAlert ??
           await _repository.triggerSos();
       if (!context.mounted) return;
+      // Receipts keep advancing after E5 is closed with Android Back.
+      _deliveries.start(currentAlert.id);
       await navigator.push<void>(
         MaterialPageRoute(
           builder: (_) => SosSentScreen(
             repository: _repository,
+            deliveries: _deliveries,
             alert: currentAlert,
             onCallContact: _callFamily,
           ),
@@ -203,6 +212,12 @@ class _GranPalAppState extends State<GranPalApp> {
       _safetyFlowOpen = false;
     }
   }
+
+  /// "Maria and Nikos", or `null` when no caregiver is connected yet.
+  String? get _alertRecipients =>
+      _repository.activeElderCaregivers.any((c) => !c.isPendingInvitation)
+      ? _repository.activeCaregiversSummary
+      : null;
 
   Future<void> _openMedicationReminder(
     BuildContext context,

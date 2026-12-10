@@ -1,22 +1,27 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/data.dart';
+import '../../services/sos_delivery_simulator.dart';
 import '../../widgets/organisms/elder_sos_details.dart';
 import '../../widgets/organisms/granpal_action_dialog.dart';
 import '../../widgets/organisms/granpal_top_app_bar.dart';
+import 'call_112_simulation_screen.dart';
 
-/// E5 displays the stored alert and advances local simulated receipts.
+/// E5 (Figma 182:6736) shows the stored alert while [deliveries] advances
+/// the simulated receipts. Like Figma, there is no Back arrow: the way out
+/// is **Cancel – I'm fine**. Android Back still returns to E1, where
+/// **View active SOS** reopens this screen; the receipts keep advancing.
 class SosSentScreen extends StatefulWidget {
   const SosSentScreen({
     super.key,
     required this.repository,
+    required this.deliveries,
     required this.alert,
     required this.onCallContact,
   });
 
   final GranPalRepository repository;
+  final SosDeliverySimulator deliveries;
   final AlertEvent alert;
   final void Function(BuildContext, Caregiver) onCallContact;
 
@@ -25,10 +30,6 @@ class SosSentScreen extends StatefulWidget {
 }
 
 class _SosSentScreenState extends State<SosSentScreen> {
-  static const _deliveryStep = Duration(seconds: 2);
-
-  Timer? _deliveryTimer;
-  Future<void>? _deliveryWrite;
   bool _cancelling = false;
   String? _errorText;
 
@@ -38,77 +39,33 @@ class _SosSentScreenState extends State<SosSentScreen> {
           .firstOrNull ??
       widget.alert;
 
-  @override
-  void initState() {
-    super.initState();
-    _scheduleDelivery();
-  }
-
-  @override
-  void dispose() {
-    _deliveryTimer?.cancel();
-    super.dispose();
-  }
-
-  void _scheduleDelivery() {
-    final alert = _alert;
-    if (!alert.isActive ||
-        !alert.deliveries.any(
-          (receipt) => receipt.status != DeliveryStatus.seen,
-        )) {
-      return;
-    }
-
-    _deliveryTimer = Timer(_deliveryStep, () {
-      _deliveryWrite = _advanceDelivery();
-    });
-  }
-
-  Future<void> _advanceDelivery() async {
-    final alert = _alert;
-    if (_cancelling || !alert.isActive) return;
-    final next = [
-      for (final receipt in alert.deliveries)
-        receipt.copyWith(
-          status: switch (receipt.status) {
-            DeliveryStatus.sending => DeliveryStatus.delivered,
-            DeliveryStatus.delivered ||
-            DeliveryStatus.seen => DeliveryStatus.seen,
-          },
-        ),
-    ];
-    try {
-      await widget.repository.updateAlertDeliveries(alert.id, next);
-      if (mounted && !_cancelling && _errorText != null) {
-        setState(() => _errorText = null);
-      }
-    } on Exception {
-      if (mounted && !_cancelling) {
-        setState(() => _errorText = 'Could not refresh delivery status.');
-      }
-    }
-    if (mounted && !_cancelling) _scheduleDelivery();
-  }
-
   Future<void> _confirmCancellation() async {
+    final names = widget.repository.activeCaregiversSummary;
+    final hasFamily = _alert.deliveries.isNotEmpty;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (_) => const GranPalActionDialog(
-        title: 'Are you safe?',
-        message: 'Cancelling marks this alert as a false alarm.',
+      builder: (_) => GranPalActionDialog(
+        title: 'Cancel the alert?',
+        message: hasFamily
+            ? 'We will tell $names that you are fine.'
+            : 'We will save that you are fine.',
         elderSized: true,
-        choices: [
+        choices: const [
           (label: "Yes, I'm fine", value: true),
-          (label: 'Keep alert', value: false),
+          (label: 'No, keep the alert', value: false),
         ],
       ),
     );
     if (confirmed != true || !mounted || _cancelling) return;
 
-    setState(() => _cancelling = true);
-    _deliveryTimer?.cancel();
+    setState(() {
+      _cancelling = true;
+      _errorText = null;
+    });
     try {
-      await _deliveryWrite;
+      // Wait for a receipt that is already saving, so it cannot reopen
+      // the alert after it is cancelled.
+      await widget.deliveries.stop();
       if (!mounted) return;
       await widget.repository.cancelActiveSos(alertId: widget.alert.id);
       if (mounted) Navigator.of(context).pop();
@@ -118,32 +75,27 @@ class _SosSentScreenState extends State<SosSentScreen> {
         _cancelling = false;
         _errorText = 'Could not cancel the alert. Try again.';
       });
-      _scheduleDelivery();
+      widget.deliveries.start(widget.alert.id);
     }
   }
 
-  Future<void> _simulate112() async {
-    await showDialog<bool>(
-      context: context,
-      builder: (_) => const GranPalActionDialog(
-        title: '112 call simulation',
-        message: 'This is a demo. No call is placed.',
-        elderSized: true,
-        choices: [(label: 'Return to alert', value: true)],
-      ),
-    );
-  }
+  Future<void> _simulate112() => Navigator.of(context).push<void>(
+    MaterialPageRoute(builder: (_) => const Call112SimulationScreen()),
+  );
 
   @override
   Widget build(BuildContext context) {
     return PopScope(
       canPop: !_cancelling,
       child: Scaffold(
-        appBar: const GranPalTopAppBar.subpage(title: 'SOS sent'),
+        appBar: const GranPalTopAppBar(title: 'SOS sent'),
         body: SafeArea(
           top: false,
           child: ListenableBuilder(
-            listenable: widget.repository,
+            listenable: Listenable.merge([
+              widget.repository,
+              widget.deliveries,
+            ]),
             builder: (context, _) {
               final contact = widget.repository.primaryCaregiver;
               return ElderSosDetails(
@@ -154,7 +106,11 @@ class _SosSentScreenState extends State<SosSentScreen> {
                     : () => widget.onCallContact(context, contact!),
                 onCall112: _cancelling ? null : _simulate112,
                 onCancel: _cancelling ? null : _confirmCancellation,
-                errorText: _errorText,
+                errorText:
+                    _errorText ??
+                    (widget.deliveries.failed
+                        ? 'Could not refresh delivery status.'
+                        : null),
               );
             },
           ),

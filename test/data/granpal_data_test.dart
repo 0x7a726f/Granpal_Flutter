@@ -473,6 +473,16 @@ void main() {
         expect(sos.deliveries.length, 2);
         expect(sos.deliveries.first.status, DeliveryStatus.sending);
 
+        // One emergency at a time: a fall or the caregiver demo alert while
+        // the SOS is open returns the same alert.
+        final alertCount = repo.activeElderAlerts.length;
+        final again = await repo.triggerSos(
+          type: AlertType.possibleFallNoResponse,
+        );
+        expect(again.id, sos.id);
+        expect(repo.activeElderAlerts.length, alertCount);
+        expect(repo.activeElderAlerts.where((a) => a.isActive), hasLength(1));
+
         await repo.updateAlertDeliveries(
           sos.id,
           sos.deliveries

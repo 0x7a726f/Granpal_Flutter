@@ -5,23 +5,30 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/seed/granpal_seed_data.dart';
 import '../../theme/theme.dart';
 import '../../widgets/atoms/granpal_action_button.dart';
+import '../../widgets/atoms/granpal_status_icon.dart';
+import '../../widgets/molecules/granpal_countdown.dart';
+import '../../widgets/molecules/granpal_listening_bar.dart';
 import '../../widgets/organisms/granpal_action_dialog.dart';
 import '../../widgets/organisms/granpal_top_app_bar.dart';
 
 enum FallResponse { okay, help, timedOut }
 
-/// E2 enters from the demo trigger and will also serve the sensor trigger.
+/// E2 (Figma 182:6700) enters from the demo trigger and will also serve the
+/// sensor trigger. With no answer in 20 seconds the caregivers are alerted.
 class FallCheckScreen extends StatefulWidget {
-  const FallCheckScreen({super.key});
+  const FallCheckScreen({super.key, this.alertRecipients});
+
+  /// Who is alerted when time runs out, e.g. "Maria and Nikos".
+  final String? alertRecipients;
 
   @override
   State<FallCheckScreen> createState() => _FallCheckScreenState();
 }
 
 class _FallCheckScreenState extends State<FallCheckScreen> {
-  static const _choices = [
+  static const _voiceChoices = [
     (label: "I'm OK", value: FallResponse.okay),
-    (label: 'I need help', value: FallResponse.help),
+    (label: 'Help', value: FallResponse.help),
   ];
 
   late final Timer _countdown;
@@ -66,7 +73,7 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
     final route = DialogRoute<FallResponse>(
       context: context,
       barrierColor: DialogTheme.of(context).barrierColor,
-      builder: (_) => const GranPalVoiceReplyDialog(choices: _choices),
+      builder: (_) => const GranPalVoiceReplyDialog(choices: _voiceChoices),
     );
     _voiceReply = route;
     final response = await Navigator.of(context).push(route);
@@ -76,50 +83,100 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final recipients = widget.alertRecipients;
+    final mutedLarge = GranPalTextStyles.bodyLarge.copyWith(
+      color: GranPalColors.textSecondary,
+    );
     return PopScope(
       canPop: false,
       child: Scaffold(
         appBar: const GranPalTopAppBar(title: 'Safety check'),
         body: SafeArea(
           top: false,
-          child: ListView(
-            padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
+          child: Column(
             children: [
-              const Text('Are you okay?', style: GranPalTextStyles.headline),
-              const SizedBox(height: GranPalSpacing.space12),
-              const Text(
-                'GranPal detected a possible fall.',
-                style: GranPalTextStyles.bodyLarge,
-              ),
-              const SizedBox(height: GranPalSpacing.space16),
-              Text(
-                '$_secondsRemaining seconds remaining',
-                style: GranPalTextStyles.title,
-              ),
-              const SizedBox(height: GranPalSpacing.space8),
-              const Text(
-                'A demo alert will be recorded if time runs out.',
-                style: GranPalTextStyles.bodyLarge,
-              ),
-              const SizedBox(height: GranPalSpacing.space24),
-              for (final (index, choice) in _choices.indexed) ...[
-                if (index > 0) const SizedBox(height: GranPalSpacing.space8),
-                GranPalActionButton(
-                  label: choice.label,
-                  size: ActionButtonSize.large,
-                  style: index == 0
-                      ? ActionButtonStyle.primary
-                      : ActionButtonStyle.secondary,
-                  onPressed: () => _finish(choice.value),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) => SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(
+                      GranPalSpacing.screenMargin,
+                      GranPalSpacing.space24,
+                      GranPalSpacing.screenMargin,
+                      0,
+                    ),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight:
+                            (constraints.maxHeight - GranPalSpacing.space24)
+                                .clamp(0, double.infinity),
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            'Possible fall detected',
+                            textAlign: TextAlign.center,
+                            style: mutedLarge,
+                          ),
+                          const SizedBox(height: GranPalSpacing.space16),
+                          const GranPalStatusIcon(type: StatusIconType.warning),
+                          const SizedBox(height: GranPalSpacing.space16),
+                          Semantics(
+                            header: true,
+                            child: const Text(
+                              'Are you okay?',
+                              textAlign: TextAlign.center,
+                              style: GranPalTextStyles.headline,
+                            ),
+                          ),
+                          const SizedBox(height: GranPalSpacing.space24),
+                          GranPalListeningBar(
+                            hint: 'Say “I’m OK” or “Help”',
+                            onTap: _openVoiceReply,
+                          ),
+                          const SizedBox(height: GranPalSpacing.space24),
+                          GranPalCountdown(secondsLeft: _secondsRemaining),
+                          const SizedBox(height: GranPalSpacing.space8),
+                          Text(
+                            recipients == null
+                                ? 'If you do not answer, GranPal will save '
+                                      'an alert.'
+                                : 'If you do not answer, we will alert '
+                                      '$recipients.',
+                            textAlign: TextAlign.center,
+                            style: mutedLarge,
+                          ),
+                          const SizedBox(height: GranPalSpacing.space16),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
-              ],
-              const SizedBox(height: GranPalSpacing.space12),
-              GranPalActionButton(
-                label: 'Voice reply',
-                icon: Icons.mic_none,
-                style: ActionButtonStyle.tertiary,
-                size: ActionButtonSize.large,
-                onPressed: _openVoiceReply,
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  GranPalSpacing.screenMargin,
+                  GranPalSpacing.space16,
+                  GranPalSpacing.screenMargin,
+                  GranPalSpacing.space24,
+                ),
+                child: Column(
+                  children: [
+                    GranPalActionButton(
+                      label: 'I need help',
+                      style: ActionButtonStyle.emergency,
+                      size: ActionButtonSize.large,
+                      onPressed: () => _finish(FallResponse.help),
+                    ),
+                    const SizedBox(height: GranPalSpacing.space12),
+                    GranPalActionButton(
+                      label: "I'm OK",
+                      style: ActionButtonStyle.secondary,
+                      size: ActionButtonSize.large,
+                      onPressed: () => _finish(FallResponse.okay),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),

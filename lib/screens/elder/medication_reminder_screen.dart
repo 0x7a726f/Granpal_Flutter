@@ -32,7 +32,7 @@ class _MedicationReminderScreenState extends State<MedicationReminderScreen> {
       builder: (_) => const GranPalVoiceReplyDialog(
         choices: [
           (label: "I've taken it", value: true),
-          (label: 'Remind me later', value: false),
+          (label: 'Later', value: false),
         ],
       ),
     );

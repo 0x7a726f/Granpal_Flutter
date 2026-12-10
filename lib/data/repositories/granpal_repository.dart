@@ -419,10 +419,15 @@ class GranPalRepository extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   /// Elder triggers SOS (E1 2s hold, E2 "I need help", or E3 "Send SOS").
+  /// If an emergency is already open, returns it instead of adding another.
   Future<AlertEvent> triggerSos({
     AlertType type = AlertType.sosSent,
     DeliveryStatus initialStatus = DeliveryStatus.sending,
   }) async {
+    // One emergency at a time: a fall or a second SOS while an alert is
+    // still open returns that alert, so cancelling it clears everything.
+    if (activeEmergencyAlert case final open?) return open;
+
     final elder = activeElder;
     final now = _clock();
     final deliveries = activeElderCaregivers

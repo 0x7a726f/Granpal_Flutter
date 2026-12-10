@@ -4,6 +4,7 @@ import '../../data/models/medication.dart';
 import '../../theme/theme.dart';
 import '../atoms/granpal_action_button.dart';
 import '../molecules/granpal_info_card.dart';
+import '../molecules/granpal_listening_bar.dart';
 
 /// Dose details and large actions for the elder reminder.
 class ElderMedicationReminder extends StatelessWidget {
@@ -37,6 +38,11 @@ class ElderMedicationReminder extends StatelessWidget {
           largeText: true,
         ),
         const SizedBox(height: GranPalSpacing.space24),
+        GranPalListeningBar(
+          hint: 'Say “I’ve taken it” or “Later”',
+          onTap: onVoiceReply,
+        ),
+        const SizedBox(height: GranPalSpacing.space24),
         GranPalActionButton(
           label: "I've taken it",
           size: ActionButtonSize.large,
@@ -49,14 +55,6 @@ class ElderMedicationReminder extends StatelessWidget {
           style: ActionButtonStyle.secondary,
           size: ActionButtonSize.large,
           onPressed: onLater,
-        ),
-        const SizedBox(height: GranPalSpacing.space12),
-        GranPalActionButton(
-          label: 'Voice reply',
-          icon: Icons.mic_none,
-          style: ActionButtonStyle.tertiary,
-          size: ActionButtonSize.large,
-          onPressed: onVoiceReply,
         ),
         if (errorText case final error?) ...[
           const SizedBox(height: GranPalSpacing.space16),

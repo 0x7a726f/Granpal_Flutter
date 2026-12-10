@@ -26,12 +26,17 @@ class ElderHomeScreen extends StatelessWidget {
   final VoidCallback onStartSos;
 
   Future<void> _confirmSos(BuildContext context) async {
+    final hasFamily = repository.activeElderCaregivers.any(
+      (caregiver) => !caregiver.isPendingInvitation,
+    );
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (_) => const GranPalActionDialog(
-        title: 'Send a demo SOS?',
+      builder: (_) => GranPalActionDialog(
+        title: hasFamily
+            ? 'Send SOS to ${repository.activeCaregiversSummary}?'
+            : 'Send SOS?',
         elderSized: true,
-        choices: [
+        choices: const [
           (label: 'Send SOS', value: true),
           (label: 'Go back', value: false),
         ],

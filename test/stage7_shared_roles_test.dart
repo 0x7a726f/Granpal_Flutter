@@ -127,7 +127,9 @@ void main() {
       expect(find.text('Are you okay?'), findsOneWidget);
       await tapText(tester, 'I need help');
       expect(find.text('SOS sent'), findsOneWidget);
-      await tester.tap(find.byType(BackButton));
+      // E5 has no Back arrow (Figma); Android Back returns to E1.
+      expect(find.byType(BackButton), findsNothing);
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
 
       await chooseDemoAction(tester, 'Switch role (keep data)');
@@ -139,9 +141,15 @@ void main() {
         ),
         hasLength(1),
       );
-      await chooseDemoAction(tester, 'Trigger caregiver alert');
-      expect(find.text('Emergency SOS sent by Grandpa'), findsOneWidget);
+      // One emergency at a time: the demo alert reuses the open one.
       final alertCount = (await db.getAlerts()).length;
+      await chooseDemoAction(tester, 'Trigger caregiver alert');
+      expect(find.text('Emergency SOS sent by Grandpa'), findsNothing);
+      expect((await db.getAlerts()).length, alertCount);
+      expect(
+        (await db.getAlerts()).where((alert) => alert.isActive),
+        hasLength(1),
+      );
 
       await chooseDemoAction(tester, 'Reset demo data');
       await tapText(tester, 'Cancel');

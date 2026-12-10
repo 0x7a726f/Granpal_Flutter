@@ -22,6 +22,10 @@ class SosHoldButton extends StatefulWidget {
 
 class _SosHoldButtonState extends State<SosHoldButton>
     with SingleTickerProviderStateMixin {
+  /// Inset of the largest square inside the 200 dp circle (≈ 29 dp).
+  static const double _textInset =
+      GranPalSizes.sos * (1 - 0.7071067811865476) / 2;
+
   late final AnimationController _progress = AnimationController(
     vsync: this,
     duration: GranPalDemoConstants.sosHoldDuration,
@@ -30,12 +34,12 @@ class _SosHoldButtonState extends State<SosHoldButton>
   bool _focused = false;
 
   void _start(LongPressDownDetails details) {
-    _holding = true;
+    setState(() => _holding = true);
     _progress.forward(from: 0);
   }
 
   void _cancel() {
-    _holding = false;
+    if (mounted) setState(() => _holding = false);
     _progress.reset();
   }
 
@@ -101,7 +105,10 @@ class _SosHoldButtonState extends State<SosHoldButton>
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: GranPalColors.emergency,
+                    // Figma SOS Hold: Holding uses the darker pressed red.
+                    color: _holding
+                        ? GranPalColors.emergencyPressed
+                        : GranPalColors.emergency,
                     border: _focused
                         ? Border.all(color: GranPalColors.textPrimary, width: 3)
                         : null,
@@ -120,23 +127,32 @@ class _SosHoldButtonState extends State<SosHoldButton>
                           ),
                         ),
                       ),
-                      Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            'SOS',
-                            style: GranPalTextStyles.display.copyWith(
-                              color: GranPalColors.textOnEmergency,
-                            ),
+                      // The text stays inside the square that fits in the
+                      // circle and shrinks at the largest Android font sizes.
+                      Padding(
+                        padding: const EdgeInsets.all(_textInset),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'SOS',
+                                style: GranPalTextStyles.display.copyWith(
+                                  color: GranPalColors.textOnEmergency,
+                                ),
+                              ),
+                              const SizedBox(height: GranPalSpacing.space8),
+                              Text(
+                                _holding ? 'Keep holding' : 'Hold 2 seconds',
+                                textAlign: TextAlign.center,
+                                style: GranPalTextStyles.labelDefault.copyWith(
+                                  color: GranPalColors.textOnEmergency,
+                                ),
+                              ),
+                            ],
                           ),
-                          Text(
-                            'Hold for 2 seconds',
-                            textAlign: TextAlign.center,
-                            style: GranPalTextStyles.bodyLarge.copyWith(
-                              color: GranPalColors.textOnEmergency,
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ],
                   ),

@@ -13,12 +13,12 @@ Long-press the app bar title to open **Demo Controls**. Choose **Switch role (ke
 
 ## Elder safety demo
 
-1. As Grandpa, hold **SOS** for two seconds to open **SOS sent**. A short tap or early release leaves you on the elder home.
-2. To test a fall, long-press **GranPal**, then choose **Trigger fall**. Tap **I'm OK** to return home, tap **I need help**, or let the 20-second timer expire to open **SOS sent**.
-3. On **SOS sent**, check the last shared location and the simulated delivery statuses. **Call Maria** opens the Android dialer. **Call 112 (simulation)** opens an in-app demo.
-4. Choose **Cancel alert**, then **Keep alert** to leave it active or **Yes, I'm fine** to save it as a false alarm and return home.
+1. As Grandpa, hold **SOS** for two seconds. The circle darkens and says **Keep holding**; a short tap or early release leaves you on the elder home. A screen reader or keyboard opens a confirmation instead ("Send SOS to Maria and Nikos?").
+2. To test a fall, long-press **GranPal**, then choose **Trigger fall**. Tap **I'm OK** to return home, tap **I need help**, or let the 20-second countdown run out (it turns red for the last 5 seconds) to open **SOS sent**. Tap the **Listening…** bar to answer by simulated voice.
+3. On **SOS sent**, Maria and Nikos go from **Sending** to **Delivered** to **Seen**, and the last shared location is shown. **Call 112 (simulation)** opens the call simulation screen (**End call** returns). **Call Maria** opens the Android dialer.
+4. Choose **Cancel – I'm fine**, then **No, keep the alert** to leave it active or **Yes, I'm fine** to save it as a false alarm and return home.
 
-The **Voice reply** dialogs on the fall check and medication reminder let you test the same choices with simulated speech.
+Only one emergency is open at a time: a fall, a new SOS or the caregiver demo alert while an alert is open shows that same alert. On the medication reminder, the **Listening…** bar offers **I've taken it** and **Later** by simulated voice.
 
 ---
 
@@ -121,6 +121,13 @@ flutter build apk --release
 - **Frequency field on C4 shows its arrow.** The C4 frame hides the down arrow, while the Frequency Selector component it uses shows it. The app follows the component, so the field looks like a list you can open.
 - **Open Frequency field.** It uses the Select Field's Focused state (2 dp green outline) and its arrow points up. Figma's open Frequency Selector keeps the 1 dp outline and the down arrow, and leaves the Focused state unused.
 - **Icons.** The app uses similar Material icons instead of Figma's own 27-icon set (`GranPal/Icon/…`), so no extra package is needed. Shapes differ slightly; meaning and position are the same.
+- **SOS progress ring.** While SOS is held, a white ring fills over the two seconds as well as the darker circle and **Keep holding**. Figma has no ring; it shows how long is left.
+- **SOS text at large font sizes.** "SOS / Hold 2 seconds" shrinks to stay inside the circle at the largest Android font sizes.
+- **View active SOS on E1.** E1 shows this button while an alert is open, so Grandpa can return to **SOS sent**. Figma has no such state.
+- **Back on SOS sent.** Like Figma, there is no Back arrow. Android's Back gesture still returns to E1 with the alert open, and the delivery statuses keep updating.
+- **Simulations are labelled.** The 112 button says **Call 112 (simulation)** and the delivery card says "Notified · simulated". Figma says **Call 112** and "Notified".
+- **Who is alerted on E2.** Under the countdown, E2 adds "If you do not answer, we will alert Maria and Nikos." Figma shows only the countdown.
+- **Accessible SOS.** A screen reader or keyboard can activate SOS through a confirmation dialog, because a two-second hold is hard with those tools. Figma has only the hold.
 - **Time picker.** It opens in 24-hour typing mode with neither box highlighted. Figma highlights Hour from the start; Flutter's picker highlights it only after a tap. Its small clock icon is Material's outline clock, while Figma shows a filled one.
 
 ### Demo Video *(Optional, ≤ 3 min)*

@@ -18,7 +18,7 @@ enum InfoCardTone {
 class GranPalInfoCard extends StatelessWidget {
   const GranPalInfoCard({
     super.key,
-    required this.overline,
+    this.overline,
     required this.title,
     required this.subtitle,
     required this.icon,
@@ -28,7 +28,8 @@ class GranPalInfoCard extends StatelessWidget {
     this.onTap,
   });
 
-  final String overline;
+  /// Small top line; Figma leaves it out on some cards (E5, call 112).
+  final String? overline;
   final String title;
   final String subtitle;
   final IconData icon;
@@ -49,13 +50,15 @@ class GranPalInfoCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  overline,
-                  style: GranPalTextStyles.overline.copyWith(
-                    color: GranPalColors.textSecondary,
+                if (overline case final top?) ...[
+                  Text(
+                    top,
+                    style: GranPalTextStyles.overline.copyWith(
+                      color: GranPalColors.textSecondary,
+                    ),
                   ),
-                ),
-                const SizedBox(height: GranPalSpacing.space4),
+                  const SizedBox(height: GranPalSpacing.space4),
+                ],
                 Text(
                   title,
                   style: GranPalTextStyles.title.copyWith(
