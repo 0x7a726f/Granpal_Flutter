@@ -100,7 +100,7 @@ class _AddMedicationFormState extends State<AddMedicationForm> {
                 const SizedBox(height: GranPalSpacing.formFieldGap),
                 GranPalTextField(
                   label: 'Prescribed dose',
-                  hint: 'Enter prescribed dose',
+                  hint: 'e.g. 1 tablet',
                   controller: _dosage,
                   errorText: _doseError,
                   textInputAction: TextInputAction.done,

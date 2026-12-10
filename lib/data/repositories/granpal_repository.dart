@@ -319,7 +319,12 @@ class GranPalRepository extends ChangeNotifier {
       scheduledHour: scheduledHour,
       scheduledMinute: scheduledMinute,
       frequency: frequency,
-      todayStatus: MedicationStatus.upcoming,
+      // Same time rule as the demo data: a time already passed today is due.
+      todayStatus: unconfirmedDoseStatus(
+        _clock(),
+        scheduledHour,
+        scheduledMinute,
+      ),
     );
     await _database.upsertMedication(medication);
     await _reload();

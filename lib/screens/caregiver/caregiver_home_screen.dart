@@ -149,67 +149,75 @@ class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
     final activeAlert = repository.activeEmergencyAlert;
     final suggestion = repository.reminderSuggestions.firstOrNull;
 
-    return Scaffold(
-      appBar: GranPalTopAppBar(
-        title: _destination == CaregiverDestination.home
-            ? 'GranPal'
-            : _destination.label,
-        onTitleLongPress: widget.onOpenDemoControls,
-      ),
-      bottomNavigationBar: CaregiverBottomNavigation(
-        selectedDestination: _destination,
-        onDestinationSelected: _selectDestination,
-      ),
-      body: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            if (activeAlert != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  GranPalSpacing.screenMargin,
-                  GranPalSpacing.space16,
-                  GranPalSpacing.screenMargin,
-                  0,
+    // Android Back returns to the Home tab first, then leaves the app.
+    return PopScope(
+      canPop: _destination == CaregiverDestination.home,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _selectDestination(CaregiverDestination.home);
+      },
+      child: Scaffold(
+        appBar: GranPalTopAppBar(
+          title: _destination == CaregiverDestination.home
+              ? 'GranPal'
+              : _destination.label,
+          onTitleLongPress: widget.onOpenDemoControls,
+        ),
+        bottomNavigationBar: CaregiverBottomNavigation(
+          selectedDestination: _destination,
+          onDestinationSelected: _selectDestination,
+        ),
+        body: SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              if (activeAlert != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    GranPalSpacing.screenMargin,
+                    GranPalSpacing.space16,
+                    GranPalSpacing.screenMargin,
+                    0,
+                  ),
+                  child: GranPalInfoCard(
+                    overline: activeAlert.type.bannerLabel,
+                    title: activeAlert.title,
+                    subtitle: activeAlert.subtitle,
+                    icon: Icons.warning_amber,
+                    tone: InfoCardTone.danger,
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _openEmergency(activeAlert),
+                  ),
                 ),
-                child: GranPalInfoCard(
-                  overline: activeAlert.type.bannerLabel,
-                  title: activeAlert.title,
-                  subtitle: activeAlert.subtitle,
-                  icon: Icons.warning_amber,
-                  tone: InfoCardTone.danger,
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => _openEmergency(activeAlert),
-                ),
-              ),
-            Expanded(
-              child: IndexedStack(
-                index: _destination.index,
-                children: [
-                  CaregiverDashboard(
-                    repository: repository,
-                    onViewLocation: () =>
-                        _selectDestination(CaregiverDestination.location),
-                    onViewAlerts: () => _openPage(
-                      CaregiverAlertsScreen(repository: repository),
+              Expanded(
+                child: IndexedStack(
+                  index: _destination.index,
+                  children: [
+                    CaregiverDashboard(
+                      repository: repository,
+                      onViewLocation: () =>
+                          _selectDestination(CaregiverDestination.location),
+                      onViewAlerts: () => _openPage(
+                        CaregiverAlertsScreen(repository: repository),
+                      ),
                     ),
-                  ),
-                  _locationPage(repository.activeElder.lastKnownLocation),
-                  MedicationList(
-                    medications: repository.activeMedications,
-                    elderName: elderName,
-                    onAddMedication: () =>
-                        _openPage(AddMedicationScreen(repository: repository)),
-                    suggestion: suggestion,
-                    onSuggestionTap: suggestion == null || _savingSuggestion
-                        ? null
-                        : () => _respondToSuggestion(suggestion),
-                  ),
-                  _morePage(elderName),
-                ],
+                    _locationPage(repository.activeElder.lastKnownLocation),
+                    MedicationList(
+                      medications: repository.activeMedications,
+                      elderName: elderName,
+                      onAddMedication: () => _openPage(
+                        AddMedicationScreen(repository: repository),
+                      ),
+                      suggestion: suggestion,
+                      onSuggestionTap: suggestion == null || _savingSuggestion
+                          ? null
+                          : () => _respondToSuggestion(suggestion),
+                    ),
+                    _morePage(elderName),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

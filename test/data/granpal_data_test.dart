@@ -352,6 +352,29 @@ void main() {
       },
     );
 
+    test('a new medication gets its status from the current time', () async {
+      // fixedNow is 14:05: 14:00 has passed, 20:00 has not.
+      final repo = await createRepo();
+      final past = await repo.addMedication(
+        name: 'Calcium',
+        dosage: '1 tablet',
+        scheduledHour: 14,
+        scheduledMinute: 0,
+      );
+      final later = await repo.addMedication(
+        name: 'Magnesium',
+        dosage: '1 tablet',
+        scheduledHour: 20,
+        scheduledMinute: 0,
+        frequency: MedicationFrequency.weekly,
+      );
+      MedicationStatus statusOf(Medication added) => repo.activeMedications
+          .firstWhere((m) => m.id == added.id)
+          .todayStatus;
+      expect(statusOf(past), MedicationStatus.pending);
+      expect(statusOf(later), MedicationStatus.upcoming);
+    });
+
     test(
       'adding, confirming, and snoozing medications updates shared state',
       () async {

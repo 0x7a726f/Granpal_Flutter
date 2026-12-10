@@ -4,6 +4,7 @@ import 'package:granpal/screens/dev/design_gallery_screen.dart';
 import 'package:granpal/theme/theme.dart';
 import 'package:granpal/widgets/molecules/granpal_info_card.dart';
 import 'package:granpal/widgets/molecules/granpal_select_field.dart';
+import 'package:granpal/widgets/molecules/granpal_selection_option.dart';
 import 'package:granpal/widgets/molecules/medication_dose_card.dart';
 import 'package:granpal/widgets/molecules/medication_frequency_field.dart';
 import 'package:granpal/widgets/organisms/caregiver_bottom_navigation.dart';
@@ -40,6 +41,27 @@ void main() {
     );
     await tester.tap(find.text('Location'));
     expect(selected, CaregiverDestination.location);
+
+    // Figma 46:605: the active tab keeps its outline icon, and the bar has
+    // no divider line above it.
+    final nav = find.byType(CaregiverBottomNavigation);
+    expect(tester.getSize(nav).height, 80);
+    expect(
+      tester
+          .widgetList<NavigationDestination>(find.byType(NavigationDestination))
+          .map((destination) => destination.selectedIcon),
+      everyElement(isNull),
+    );
+    expect(find.byIcon(Icons.medication_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.medication), findsNothing);
+    final borders = tester
+        .widgetList<DecoratedBox>(
+          find.descendant(of: nav, matching: find.byType(DecoratedBox)),
+        )
+        .map((box) => box.decoration)
+        .whereType<BoxDecoration>()
+        .where((decoration) => decoration.border != null);
+    expect(borders, isEmpty);
   });
 
   testWidgets('dose cards have distinct treatments for the four statuses', (
@@ -85,6 +107,159 @@ void main() {
     for (final status in statuses.keys) {
       expect(find.text(status.labelFor('Grandpa')), findsOneWidget);
     }
+    expect(
+      tester
+          .widgetList<GranPalInfoCard>(find.byType(GranPalInfoCard))
+          .map((card) => card.icon),
+      orderedEquals([
+        Icons.check_circle_outline,
+        Icons.schedule,
+        Icons.medication_outlined,
+        Icons.error_outline,
+      ]),
+    );
+    // Kept on purpose: the overline stays in normal case (see README).
+    expect(find.text('14:00 · Scheduled dose'), findsNWidgets(4));
+  });
+
+  testWidgets('open frequency list uses Figma Selection Options', (
+    tester,
+  ) async {
+    MedicationFrequency? chosen;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: GranPalTheme.light(),
+        home: Scaffold(
+          body: MedicationFrequencyField(
+            value: MedicationFrequency.daily,
+            onChanged: (frequency) => chosen = frequency,
+          ),
+        ),
+      ),
+    );
+
+    final field = find.byType(GranPalSelectField);
+    expect(find.byIcon(Icons.expand_more), findsOneWidget);
+    await tester.tap(find.text('Frequency'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.expand_less), findsOneWidget);
+    final fieldShape =
+        tester
+                .widget<Material>(
+                  find
+                      .descendant(of: field, matching: find.byType(Material))
+                      .first,
+                )
+                .shape!
+            as RoundedRectangleBorder;
+    expect(fieldShape.side.color, GranPalColors.actionPrimary);
+    expect(fieldShape.side.width, 2);
+
+    final options = find.byType(GranPalSelectionOption);
+    expect(options, findsNWidgets(2));
+    expect(
+      tester.getTopLeft(options.first).dy,
+      tester.getBottomLeft(field).dy + 8,
+    );
+    expect(
+      tester.getTopLeft(options.last).dy,
+      tester.getBottomLeft(options.first).dy,
+    );
+
+    Material optionMaterial(String label) => tester.widget<Material>(
+      find
+          .descendant(
+            of: find.widgetWithText(GranPalSelectionOption, label),
+            matching: find.byType(Material),
+          )
+          .first,
+    );
+
+    for (final (label, fill, hasCheck) in [
+      ('Daily', GranPalColors.stateSelected, true),
+      ('Weekly', GranPalColors.bgSurface, false),
+    ]) {
+      final option = find.widgetWithText(GranPalSelectionOption, label);
+      expect(tester.getSize(option), const Size(800, 56));
+      final material = optionMaterial(label);
+      expect(material.color, fill);
+      final shape = material.shape! as RoundedRectangleBorder;
+      expect(shape.side, BorderSide.none);
+      expect(shape.borderRadius, BorderRadius.circular(12));
+      final text = tester.widget<Text>(
+        find.descendant(of: option, matching: find.text(label)),
+      );
+      expect(text.style?.fontWeight, FontWeight.w600);
+      expect(text.style?.fontSize, 16);
+      expect(text.style?.color, GranPalColors.textPrimary);
+      final check = find.descendant(
+        of: option,
+        matching: find.byIcon(Icons.check),
+      );
+      expect(check, hasCheck ? findsOneWidget : findsNothing);
+      if (hasCheck) {
+        expect(tester.widget<Icon>(check).color, GranPalColors.actionPrimary);
+      }
+      expect(
+        tester
+            .widget<InkWell>(
+              find.descendant(of: option, matching: find.byType(InkWell)),
+            )
+            .highlightColor,
+        GranPalColors.statePressed,
+      );
+    }
+
+    await tester.tap(find.text('Weekly'));
+    await tester.pumpAndSettle();
+    expect(chosen, MedicationFrequency.weekly);
+    expect(options, findsNothing);
+  });
+
+  testWidgets('only one field looks active: frequency list and text field', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: GranPalTheme.light(),
+        home: Scaffold(
+          body: Column(
+            children: [
+              const TextField(decoration: InputDecoration(labelText: 'Dose')),
+              MedicationFrequencyField(
+                value: MedicationFrequency.daily,
+                onChanged: (_) {},
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    EditableText doseText() =>
+        tester.widget<EditableText>(find.byType(EditableText));
+    final options = find.byType(GranPalSelectionOption);
+
+    // Open list, then tap the dose field: the list closes.
+    await tester.tap(find.text('Frequency'));
+    await tester.pumpAndSettle();
+    expect(options, findsNWidgets(2));
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(doseText().focusNode.hasFocus, isTrue);
+    expect(options, findsNothing);
+    expect(find.byIcon(Icons.expand_more), findsOneWidget);
+
+    // Dose field focused, then open the list: the dose field loses focus.
+    await tester.tap(find.text('Frequency'));
+    await tester.pumpAndSettle();
+    expect(options, findsNWidgets(2));
+    expect(doseText().focusNode.hasFocus, isFalse);
+
+    // Choosing an option still works after the focus changes.
+    await tester.tap(find.text('Weekly'));
+    await tester.pumpAndSettle();
+    expect(options, findsNothing);
   });
 
   testWidgets('disabled frequency control stays closed and at 45% opacity', (
@@ -137,6 +312,17 @@ void main() {
 
     final add = find.widgetWithText(OutlinedButton, 'Add medication');
     await tester.scrollUntilVisible(add, 150);
+    expect(
+      find.descendant(of: add, matching: find.byIcon(Icons.add)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.widgetWithText(GranPalInfoCard, 'Suggested reminder time'),
+        matching: find.byIcon(Icons.history),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(add);
     await tester.pumpAndSettle();
 
@@ -155,6 +341,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Enter a medication name'), findsOneWidget);
     expect(find.text('Enter the prescribed dose'), findsOneWidget);
+    expect(find.text('e.g. 1 tablet'), findsOneWidget);
 
     await tester.enterText(fields.at(0), '  Calcium  ');
     await tester.enterText(fields.at(1), '  2 tablets  ');
