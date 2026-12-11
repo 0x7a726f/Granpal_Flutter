@@ -9,7 +9,7 @@ import 'call_112_simulation_screen.dart';
 
 /// E5 (Figma 182:6736) shows the stored alert while [deliveries] advances
 /// the simulated receipts. Like Figma, there is no Back arrow: the way out
-/// is **Cancel – I'm fine**. Android Back still returns to E1, where
+/// is **Cancel – I’m fine**. Android Back still returns to E1, where
 /// **View active SOS** reopens this screen; the receipts keep advancing.
 class SosSentScreen extends StatefulWidget {
   const SosSentScreen({
@@ -51,7 +51,7 @@ class _SosSentScreenState extends State<SosSentScreen> {
             : 'We will save that you are fine.',
         elderSized: true,
         choices: const [
-          (label: "Yes, I'm fine", value: true),
+          (label: 'Yes, I’m fine', value: true),
           (label: 'No, keep the alert', value: false),
         ],
       ),

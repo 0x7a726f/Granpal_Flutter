@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/data.dart';
 import '../../theme/theme.dart';
 import '../../widgets/atoms/granpal_action_button.dart';
-import '../../widgets/molecules/caregiver_location_card.dart';
+import '../../widgets/molecules/granpal_map_card.dart';
 import '../../widgets/molecules/granpal_alert_banner.dart';
 import '../../widgets/molecules/granpal_info_card.dart';
 import '../../widgets/molecules/granpal_menu_row.dart';
@@ -12,6 +12,7 @@ import '../../widgets/organisms/granpal_action_dialog.dart';
 import '../../widgets/organisms/granpal_menu_list.dart';
 import '../../widgets/organisms/granpal_top_app_bar.dart';
 import '../../widgets/organisms/medication_list.dart';
+import '../../widgets/templates/granpal_actions_layout.dart';
 import '../shared/contact_actions.dart';
 import 'add_medication_screen.dart';
 import 'caregiver_alerts_screen.dart';
@@ -28,6 +29,11 @@ class CaregiverHomeScreen extends StatefulWidget {
   });
 
   final GranPalRepository repository;
+
+  /// Shortest C2 page (dp) on which the map shrinks to fit. It leaves room
+  /// for the heading, the place name and Get directions (each may take two
+  /// lines at 130 % text) and a map of at least Figma's Small 152 dp.
+  static const double locationFitMinHeight = 504;
   final VoidCallback onOpenDemoControls;
 
   @override
@@ -38,13 +44,24 @@ class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
   CaregiverDestination _destination = CaregiverDestination.home;
   bool _savingSuggestion = false;
 
+  /// Whether the Location tab has been opened. The tabs stay built in the
+  /// IndexedStack, so without this the hidden C2 map would download map
+  /// tiles before anyone looks at it (OpenStreetMap's tile policy asks apps
+  /// not to). Once opened it stays built, so its pan and zoom are kept.
+  bool _locationOpened = false;
+
   void _openPage(Widget page) {
     if (ModalRoute.isCurrentOf(context) != true) return;
     Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => page));
   }
 
   void _selectDestination(CaregiverDestination destination) {
-    setState(() => _destination = destination);
+    setState(() {
+      _destination = destination;
+      if (destination == CaregiverDestination.location) {
+        _locationOpened = true;
+      }
+    });
   }
 
   void _openEmergency(AlertEvent alert) {
@@ -92,24 +109,67 @@ class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
     }
   }
 
-  /// C2 Location (Figma 243:1092). The Map Card picture is a follow-up;
-  /// until then the place and update time sit in a card.
+  /// C2 Location (Figma 243:1092): a Large Map Card the caregiver can pan
+  /// and zoom (F6), then Get directions.
+  ///
+  /// The page does not scroll: the map gives up height so Get directions
+  /// stays on screen, for example under an alert banner. Figma's 464 dp is
+  /// the most it gets. (Dragging on a map moves the map, so scrolling past a
+  /// big map was hard.) With large text (over 130 %, as in
+  /// [GranPalActionsLayout]) or a page shorter than
+  /// [CaregiverHomeScreen.locationFitMinHeight], the page scrolls instead,
+  /// with Figma's Medium map.
   Widget _locationPage(String elderName, LocationSnapshot? location) =>
-      ListView(
-        padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
-        children: [
-          Text('$elderName’s location', style: GranPalTextStyles.headline),
-          const SizedBox(height: GranPalSpacing.space16),
-          CaregiverLocationCard(location: location, now: widget.repository.now),
-          const SizedBox(height: GranPalSpacing.space16),
-          GranPalActionButton(
+      LayoutBuilder(
+        builder: (context, constraints) {
+          final heading = Text(
+            '$elderName’s location',
+            style: GranPalTextStyles.headline,
+          );
+          final directions = GranPalActionButton(
             label: 'Get directions',
             icon: Icons.near_me_outlined,
             onPressed: location == null
                 ? null
                 : () => openLocationDirections(context, location),
-          ),
-        ],
+          );
+          final fit =
+              MediaQuery.textScalerOf(context).scale(1) <=
+                  GranPalActionsLayout.fixedActionsMaxScale &&
+              constraints.maxHeight >= CaregiverHomeScreen.locationFitMinHeight;
+          final card = GranPalMapCard(
+            location: location,
+            now: widget.repository.now,
+            size: fit ? MapCardSize.large : MapCardSize.medium,
+            interactive: true,
+            fitHeight: fit,
+          );
+          if (!fit) {
+            return ListView(
+              padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
+              children: [
+                heading,
+                const SizedBox(height: GranPalSpacing.space16),
+                card,
+                const SizedBox(height: GranPalSpacing.space16),
+                directions,
+              ],
+            );
+          }
+          return Padding(
+            padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                heading,
+                const SizedBox(height: GranPalSpacing.space16),
+                Flexible(child: card),
+                const SizedBox(height: GranPalSpacing.space16),
+                directions,
+              ],
+            ),
+          );
+        },
       );
 
   /// C6 More (Figma 243:1124): one Menu List with three rows.
@@ -218,10 +278,13 @@ class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
                         CaregiverAlertsScreen(repository: repository),
                       ),
                     ),
-                    _locationPage(
-                      elderName,
-                      repository.activeElder.lastKnownLocation,
-                    ),
+                    if (_locationOpened)
+                      _locationPage(
+                        elderName,
+                        repository.activeElder.lastKnownLocation,
+                      )
+                    else
+                      const SizedBox.shrink(),
                     MedicationList(
                       medications: repository.activeMedications,
                       elderName: elderName,

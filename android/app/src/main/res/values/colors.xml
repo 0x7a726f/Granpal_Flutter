@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- GranPal background (Figma granpal/ui/background, Palette B). Shown
+         while the app starts, so there is no white or black flash before
+         the first Flutter frame. -->
+    <color name="granpal_background">#FFFAF4</color>
+</resources>

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:granpal/data/data.dart';
 import 'package:granpal/main.dart';
 import 'package:granpal/theme/theme.dart';
+import 'package:granpal/widgets/molecules/granpal_map_card.dart';
 import 'package:granpal/widgets/molecules/granpal_menu_row.dart';
 import 'package:granpal/widgets/molecules/granpal_selection_option.dart';
 import 'package:material_ui/material_ui.dart';
@@ -178,9 +179,21 @@ void main() {
         messenger.setMockMethodCallHandler(mapsChannel, null);
       });
       await _launchCaregiver(tester, db, now);
-      // The C1 location card opens the Location tab (C2).
+      // C1 shows a Small Map Card; tapping it opens the Location tab (C2)
+      // with a Large map the caregiver can move (F6).
+      GranPalMapCard mapCard() => tester.widget<GranPalMapCard>(
+        find.byType(GranPalMapCard).hitTestable(),
+      );
+      expect(
+        (mapCard().size, mapCard().interactive),
+        (MapCardSize.small, false),
+      );
       await _tap(tester, 'New shared location');
       expect(find.text('Grandpa’s location'), findsOneWidget);
+      expect(
+        (mapCard().size, mapCard().interactive),
+        (MapCardSize.large, true),
+      );
       expect(find.text('New shared location'), findsOneWidget);
       await _tap(tester, 'Get directions');
       expect(directions.single.method, 'directions');
@@ -206,6 +219,10 @@ void main() {
         findsOneWidget,
       );
       expect(find.text(fall.location!.label), findsOneWidget);
+      expect(
+        tester.widget<GranPalMapCard>(find.byType(GranPalMapCard).last).size,
+        MapCardSize.medium,
+      );
       await _tap(tester, 'Call Grandpa');
       expect(calls.single.method, 'dial');
       expect(calls.single.arguments, elder.phoneNumber);
@@ -386,6 +403,99 @@ void main() {
       expect(red, GranPalColors.emergency);
     });
 
+    for (final withAlert in [false, true]) {
+      testWidgets(
+        'C2 keeps Get directions on screen${withAlert ? ' under an alert banner' : ''}',
+        (tester) async {
+          final db = InMemoryGranPalDatabase();
+          if (withAlert) {
+            final repository = GranPalRepository(db, clock: () => now);
+            await repository.initialize();
+            await repository.triggerSos(
+              initialStatus: DeliveryStatus.delivered,
+            );
+          }
+          await _launchCaregiver(tester, db, now);
+          await _tab(tester, 'Location');
+
+          expect(find.text('SOS alert'), withAlert ? findsOne : findsNothing);
+          final card = tester.widget<GranPalMapCard>(
+            find.byType(GranPalMapCard).hitTestable(),
+          );
+          expect((card.size, card.fitHeight), (MapCardSize.large, true));
+          final mapHeight = tester
+              .getSize(
+                find
+                    .descendant(
+                      of: find.byType(GranPalMapCard).hitTestable(),
+                      matching: find.byType(ClipRRect),
+                    )
+                    .first,
+              )
+              .height;
+          // Without a banner the map has Figma's 464 dp. Under the banner it
+          // gives up height so the button is still above the tab bar.
+          expect(mapHeight, withAlert ? inInclusiveRange(152, 463) : 464);
+          expect(find.text('Get directions').hitTestable(), findsOneWidget);
+          expect(
+            tester.getRect(find.text('Get directions')).bottom,
+            lessThan(tester.getRect(find.byType(NavigationBar)).top),
+          );
+        },
+      );
+    }
+
+    testWidgets('C2 with large text scrolls past a Medium map', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final db = InMemoryGranPalDatabase();
+      await _launchCaregiver(tester, db, now);
+      await _tab(tester, 'Location');
+
+      final card = tester.widget<GranPalMapCard>(
+        find.byType(GranPalMapCard).hitTestable(),
+      );
+      expect((card.size, card.fitHeight), (MapCardSize.medium, false));
+      // Dragging on the heading (not on the map) scrolls the page.
+      await tester.dragFrom(
+        tester.getCenter(find.text('Grandpa’s location')),
+        const Offset(0, -400),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Get directions').hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('the keyboard does not close itself on the invite form', (
+      tester,
+    ) async {
+      final db = InMemoryGranPalDatabase();
+      await _launchCaregiver(tester, db, now);
+      await _tab(tester, 'More');
+      await _tap(tester, 'Connected people');
+      await _tap(tester, 'Invite caregiver');
+
+      await tester.tap(find.byType(TextField).first);
+      await tester.pump();
+      EditableText nameField() =>
+          tester.widget<EditableText>(find.byType(EditableText).first);
+      expect(nameField().focusNode.hasFocus, isTrue);
+
+      // The keyboard takes 300 dp, leaving less than 600 dp for the page.
+      tester.view.viewInsets = FakeViewPadding(
+        bottom: 300 * tester.view.devicePixelRatio,
+      );
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      // Before the fix the layout switched, the form was rebuilt and the
+      // field lost focus, so Android closed the keyboard again.
+      expect(nameField().focusNode.hasFocus, isTrue);
+      expect(find.text('Create invitation').hitTestable(), findsOneWidget);
+
+      tester.testTextInput.enterText('Eleni');
+      await tester.pump();
+      expect(find.text('Eleni'), findsOneWidget);
+    });
+
     test('compact Action Buttons use 16 dp before the icon', () {
       EdgeInsetsGeometry? paddingOf(bool compact) =>
           GranPalButtonStyles.actionButton(
@@ -450,5 +560,27 @@ void main() {
         await repository.cancelActiveSos();
       }
     });
+  });
+
+  testWidgets('the C2 map is built only once Location is opened, then kept', (
+    tester,
+  ) async {
+    final db = InMemoryGranPalDatabase();
+    await _launchCaregiver(tester, db, DateTime(2026, 12, 10, 14, 5));
+    final maps = find.byType(GranPalMapCard, skipOffstage: false);
+    // Home: only C1's small map. The hidden Location tab has no map yet, so
+    // it downloads no tiles before anyone looks at it.
+    expect(maps, findsOneWidget);
+    expect(find.text('Grandpa’s location', skipOffstage: false), findsNothing);
+
+    await _tab(tester, 'Location');
+    expect(maps, findsNWidgets(2));
+    final c2 = tester.state(maps.last);
+
+    // Back on Home the C2 map stays built, so its pan and zoom are kept.
+    await _tab(tester, 'Home');
+    expect(maps, findsNWidgets(2));
+    await _tab(tester, 'Location');
+    expect(identical(tester.state(maps.last), c2), isTrue);
   });
 }

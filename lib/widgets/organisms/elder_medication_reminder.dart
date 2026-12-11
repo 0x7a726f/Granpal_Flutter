@@ -70,7 +70,7 @@ class ElderMedicationReminder extends StatelessWidget {
       ],
       actions: [
         GranPalActionButton(
-          label: "I've taken it",
+          label: 'I’ve taken it',
           size: ActionButtonSize.large,
           icon: Icons.check,
           onPressed: onConfirm,
