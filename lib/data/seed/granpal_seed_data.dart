@@ -53,19 +53,19 @@ abstract final class GranPalDemoConstants {
       phrase: 'Send a help alert',
       action: VoiceCommandAction.sendSos,
     ),
-    VoicePromptOption(phrase: "I'm fine", action: VoiceCommandAction.confirmOk),
+    VoicePromptOption(phrase: 'I’m fine', action: VoiceCommandAction.confirmOk),
   ];
 
   /// E2 Potential fall safety check simulated voice replies.
   static const List<VoicePromptOption> fallCheckVoiceReplies = [
-    VoicePromptOption(phrase: "I'm OK", action: VoiceCommandAction.confirmOk),
+    VoicePromptOption(phrase: 'I’m OK', action: VoiceCommandAction.confirmOk),
     VoicePromptOption(phrase: 'Help', action: VoiceCommandAction.sendSos),
   ];
 
   /// E4 Medication reminder simulated voice replies.
   static const List<VoicePromptOption> medicationVoiceReplies = [
     VoicePromptOption(
-      phrase: "I've taken it",
+      phrase: 'I’ve taken it',
       action: VoiceCommandAction.confirmMedicationTaken,
     ),
     VoicePromptOption(

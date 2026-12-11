@@ -64,7 +64,10 @@ lib/
 │   └── dev/               # Debug design gallery in Demo Controls
 └── main.dart
 assets/
-└── fonts/inter/           # Inter 4.1 Regular / Semi Bold / Bold + OFL licence
+├── fonts/inter/           # Inter 4.1 Regular / Semi Bold / Bold + OFL licence
+└── images/                # granpal_logo.jpg, source of the app icons
+tool/
+└── make_app_icons.py      # Makes the Android and web icons from the logo (Pillow)
 ```
 
 ### Design system (Figma `01 · Tokens`)
@@ -130,6 +133,7 @@ flutter build apk --release
 - **Release APK / Cloud Link:** *(add link here if uploaded externally)*
 
 ### Differences from Phase 2 Prototype *(Optional)*
+- **App icon and start-up screen.** The phone shows the GranPal logo as the app icon and on the start-up screen, on the app background `#FFFAF4`. Figma has no logo; the team added it on 11 Dec. The icon uses only the picture (house and two people): Android writes "GranPal" under it.
 - **Card headings in normal case.** The small top line of the information cards reads "08:00 · Scheduled dose" instead of Figma's capitals "08:00 · SCHEDULED DOSE". Normal case is easier to read.
 - **Frequency field on C4 shows its arrow.** The C4 frame hides the down arrow, while the Frequency Selector component it uses shows it. The app follows the component, so the field looks like a list you can open.
 - **Open Frequency field.** It uses the Select Field's Focused state (2 dp green outline) and its arrow points up. Figma's open Frequency Selector keeps the 1 dp outline and the down arrow, and leaves the Focused state unused.
@@ -148,6 +152,8 @@ flutter build apk --release
 - **Read this screen aloud on S0.** Shown but disabled until text-to-speech is added in Stage 10.
 - **Buttons at large font sizes.** At Android font sizes above 130 %, or on screens less than 600 dp tall, the bottom buttons of S0, E2, E4, E5 and the call screen scroll with the content instead of staying fixed. Fixed buttons would cover half the screen. E1 always scrolls as one page, so extra buttons (such as **View active SOS**) never hide the SOS circle. When everything fits, all screens look as in Figma.
 - **Real map instead of Figma's drawing.** C1, C2 and C5 show a real OpenStreetMap map (package `flutter_map`, no account or API key), as Figma's Map Card note planned for this phase. The sizes, the green dot and the footer follow Figma. Only the C2 map moves, so the other pages still scroll normally, and C2 adds a **Centre on the location** button that Figma does not have. Street names come from OpenStreetMap, so in Athens they are in Greek. The map shows "© OpenStreetMap contributors", as OpenStreetMap's licence requires; this credit is 11 sp, smaller than our 14 sp caption, so it does not cover the map. With no shared location, Figma's drawn map is shown.
+- **C2 map height.** The C2 map is Figma's 464 dp when it fits. When the red alert card is above it, the map gets shorter so **Get directions** stays on screen; dragging on a map moves the map, so a page that scrolls past a big map is hard to use. Above 130 % text, C2 scrolls instead and uses Figma's Medium 216 dp map.
+- **Tab labels at large font sizes.** The labels of the caregiver tabs grow with the Android font size only until "Medications" still fits on one line (about 127 % on our 411 dp test phone). Flutter allows 130 %, which broke the word in two. Figma shows only the default size.
 - **Alert card on every caregiver tab.** While an alert is open, a red card above the tabs opens **Emergency alert**. Figma has no such card; in Stage 10 a notification will also open it.
 - **Emergency alert after a cancel.** If Grandpa cancels, C5 shows the **False alarm** card and **Call Grandpa** turns from red to green. Figma shows only the open alert.
 - **Cancelled fall in Alerts.** A fall alert that Grandpa cancels reads "Possible fall cancelled" in C10. Figma only has "SOS cancelled", which would hide that it was a fall.
@@ -155,7 +161,7 @@ flutter build apk --release
 - **Reminder suggestion wording.** C3a says Grandpa confirmed the dose around 14:30 "all week" only with seven or more days of data; otherwise it names the number of days ("on 3 days").
 - **Dashboard buttons.** **View alerts** and **Call Grandpa** sit side by side as in Figma. On a phone a little narrower than Figma's 412 dp frame (our 411 dp test phone), "Call Grandpa" would wrap, so both buttons use Material 3's 16 dp padding before the icon instead of 24 dp. With large text they stack.
 - **Menu Row spacing.** Title and subtitle are 4 dp apart instead of Figma's 8 dp, which does not fit Figma's own 80 dp row.
-- **Time picker.** It opens in 24-hour typing mode with neither box highlighted. Figma highlights Hour from the start; Flutter's picker highlights it only after a tap. Its small clock icon is Material's outline clock, while Figma shows a filled one.
+- **Time picker.** It opens in 24-hour typing mode with neither box highlighted. Figma highlights Hour from the start; Flutter's picker highlights it only after a tap. Its small clock icon is Material's outline clock, while Figma shows a filled one. At the largest Android font sizes its text stops growing at 150 %: Flutter's dialog grows only up to 110 % text, and larger text pushed **OK** out of it.
 
 ### Demo Video *(Optional, ≤ 3 min)*
 - *(Add screen recording link here.)*

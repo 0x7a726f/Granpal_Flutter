@@ -128,4 +128,39 @@ void main() {
       _mapRect(tester).center,
     );
   });
+
+  testWidgets('fitHeight gives up map height instead of overflowing', (
+    tester,
+  ) async {
+    for (final (room, mapHeight) in [(300.0, 248.0), (900.0, 464.0)]) {
+      await tester.binding.setSurfaceSize(const Size(412, 917));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GranPalTheme.light(),
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topCenter,
+              child: SizedBox(
+                width: 364,
+                height: room,
+                child: GranPalMapCard(
+                  location: _location,
+                  now: _now,
+                  size: MapCardSize.large,
+                  interactive: true,
+                  fitHeight: true,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      // 300 dp: 8 dp gap and the 44 dp footer leave 248 dp for the map.
+      // 900 dp: the map stops at Figma's Large 464 dp.
+      expect(_mapRect(tester).height, mapHeight);
+      expect(find.text('Near Syntagma, Athens'), findsOneWidget);
+    }
+  });
 }

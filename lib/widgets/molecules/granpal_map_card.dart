@@ -46,6 +46,10 @@ enum MapTileSource {
 /// button that centres the map on the location again. Small and Medium
 /// cards stay still so the page scrolls normally; [onTap] makes the whole
 /// card a button (C1 opens the Location tab).
+///
+/// [fitHeight] lets the map give up height when the card gets less room
+/// than it needs, so the card never overflows; the map never grows past the
+/// [size]'s height. C2 uses it so Get directions stays on screen.
 class GranPalMapCard extends StatefulWidget {
   const GranPalMapCard({
     super.key,
@@ -53,6 +57,7 @@ class GranPalMapCard extends StatefulWidget {
     required this.now,
     this.size = MapCardSize.small,
     this.interactive = false,
+    this.fitHeight = false,
     this.onTap,
   });
 
@@ -82,6 +87,7 @@ class GranPalMapCard extends StatefulWidget {
 
   final MapCardSize size;
   final bool interactive;
+  final bool fitHeight;
   final VoidCallback? onTap;
 
   @override
@@ -129,10 +135,10 @@ class _GranPalMapCardState extends State<GranPalMapCard> {
         location?.relativeUpdatedLabel(referenceTime: widget.now) ??
         'No location has been shared.';
 
-    final map = ClipRRect(
+    Widget map = ClipRRect(
       borderRadius: BorderRadius.circular(GranPalRadii.radius16),
       child: SizedBox(
-        height: widget.size.mapHeight,
+        height: widget.fitHeight ? double.infinity : widget.size.mapHeight,
         width: double.infinity,
         child: Stack(
           fit: StackFit.expand,
@@ -152,15 +158,25 @@ class _GranPalMapCardState extends State<GranPalMapCard> {
       ),
     );
 
+    // The map itself is a picture for screen readers; the footer text below
+    // says where Grandpa is.
+    map = widget.interactive
+        ? Semantics(label: 'Map of $title', child: map)
+        : ExcludeSemantics(child: map);
+    if (widget.fitHeight) {
+      map = Flexible(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: widget.size.mapHeight),
+          child: map,
+        ),
+      );
+    }
+
     final card = Column(
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // The map itself is a picture for screen readers; the footer text
-        // below says where Grandpa is.
-        if (widget.interactive)
-          Semantics(label: 'Map of $title', child: map)
-        else
-          ExcludeSemantics(child: map),
+        map,
         const SizedBox(height: GranPalSpacing.space8),
         Text(
           title,

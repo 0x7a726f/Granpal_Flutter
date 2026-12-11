@@ -6,7 +6,7 @@ import 'granpal_text_styles.dart';
 
 /// Figma Action Button property "Style" (component set 13:381).
 enum ActionButtonStyle {
-  /// Main task of the screen (green pill). "Save medication", "I've taken it".
+  /// Main task of the screen (green pill). "Save medication", 'I’ve taken it'.
   primary,
 
   /// Supporting action (green outline). "Add medication", "Call family".

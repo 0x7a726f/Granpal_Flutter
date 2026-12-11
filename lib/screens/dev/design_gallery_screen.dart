@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../theme/theme.dart';
 import '../../widgets/atoms/granpal_action_button.dart';
 import '../../widgets/molecules/granpal_text_field.dart';
+import '../../widgets/molecules/reminder_time_field.dart';
 import 'medication_preview_screen.dart';
 
 /// Temporary developer screen (not a Figma screen): shows the Stage 3 design
@@ -52,10 +53,7 @@ class _DesignGalleryScreenState extends State<DesignGalleryScreen> {
       context: context,
       initialTime: _time,
       initialEntryMode: TimePickerEntryMode.input,
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
-        child: child!,
-      ),
+      builder: ReminderTimeField.pickerBuilder,
     );
     if (picked != null) setState(() => _time = picked);
   }

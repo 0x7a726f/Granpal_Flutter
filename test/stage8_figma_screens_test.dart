@@ -137,7 +137,7 @@ void main() {
     expect(find.byType(BackButton), findsNothing);
     final later = find.widgetWithText(GranPalActionButton, 'Remind me later');
     expect(tester.widget<GranPalActionButton>(later).icon, Icons.schedule);
-    final confirm = find.widgetWithText(GranPalActionButton, "I've taken it");
+    final confirm = find.widgetWithText(GranPalActionButton, 'I’ve taken it');
     expect(tester.getRect(later).top, greaterThan(tester.getRect(confirm).top));
 
     // Android Back still closes the reminder without saving.
@@ -162,7 +162,7 @@ void main() {
     expect(vitaminD.snoozedUntil, isNull);
 
     await _tap(tester, 'Open reminder');
-    await _tap(tester, "I've taken it");
+    await _tap(tester, 'I’ve taken it');
     vitaminD = _vitaminD(await database.getMedications());
     expect(vitaminD.todayStatus, MedicationStatus.confirmed);
     final dose = (await database.getDoseConfirmations()).singleWhere(

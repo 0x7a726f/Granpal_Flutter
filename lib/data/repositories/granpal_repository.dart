@@ -506,7 +506,7 @@ class GranPalRepository extends ChangeNotifier {
     await _reload();
   }
 
-  /// Elder confirms "Yes, I'm fine" on E5a -> closes active SOS and logs cancellation.
+  /// Elder confirms 'Yes, I’m fine' on E5a -> closes active SOS and logs cancellation.
   Future<void> cancelActiveSos({String? alertId}) async {
     final active = alertId == null
         ? activeEmergencyAlert
@@ -527,7 +527,7 @@ class GranPalRepository extends ChangeNotifier {
     await _reload();
   }
 
-  /// Elder answers "I'm OK" on E2 fall safety check.
+  /// Elder answers 'I’m OK' on E2 fall safety check.
   Future<AlertEvent> recordFallCheckOk() async {
     final elder = activeElder;
     final alert = AlertEvent(
