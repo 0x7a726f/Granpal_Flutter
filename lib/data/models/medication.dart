@@ -164,6 +164,13 @@ class Medication {
       todayStatus == MedicationStatus.missed ||
       now.hour * 60 + now.minute >= scheduledTotalMinutes;
 
+  /// True once 60 minutes have passed since today's scheduled time without a
+  /// confirmation (or it was explicitly marked missed).
+  bool isMissedAt(DateTime now, {int graceMinutes = 60}) =>
+      todayStatus != MedicationStatus.confirmed &&
+      (todayStatus == MedicationStatus.missed ||
+          now.hour * 60 + now.minute >= scheduledTotalMinutes + graceMinutes);
+
   /// Optional second line shown on C3 after resolving an F14 suggestion.
   String? get suggestionOutcomeNote {
     if (suggestionDecision == ReminderSuggestionDecision.accepted &&

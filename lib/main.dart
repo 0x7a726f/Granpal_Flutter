@@ -47,49 +47,80 @@ class _GranPalAppState extends State<GranPalApp> {
   late final Future<void> _loaded;
   late final AppLifecycleListener _lifecycle;
   late final DateTime Function() _clock;
-  Timer? _midnightTimer;
+  Timer? _clockTimer;
+  DateTime? _lastClockTick;
   bool _safetyFlowOpen = false;
 
   @override
   void initState() {
     super.initState();
     _clock = widget.clock ?? DateTime.now;
+    _lastClockTick = _clock();
     _repository = GranPalRepository(
       widget.database ?? InMemoryGranPalDatabase(),
       clock: _clock,
     );
     _deliveries = SosDeliverySimulator(_repository);
     _loaded = _repository.initialize();
-    _lifecycle = AppLifecycleListener(onResume: _checkMedicationDay);
-    _scheduleMidnightRefresh();
+    _lifecycle = AppLifecycleListener(
+      onResume: _onAppResumed,
+      onPause: _onAppPaused,
+    );
+    _scheduleClockTick();
   }
 
   @override
   void dispose() {
-    _midnightTimer?.cancel();
+    _clockTimer?.cancel();
     _lifecycle.dispose();
     _deliveries.dispose();
     _repository.dispose();
     super.dispose();
   }
 
-  void _scheduleMidnightRefresh() {
-    _midnightTimer?.cancel();
+  void _scheduleClockTick({bool forceFullMinute = false}) {
+    _clockTimer?.cancel();
     final now = _clock();
-    final midnight = now.isUtc
-        ? DateTime.utc(now.year, now.month, now.day + 1)
-        : DateTime(now.year, now.month, now.day + 1);
-    _midnightTimer = Timer(midnight.difference(now), _checkMedicationDay);
+    final delay = forceFullMinute
+        ? const Duration(minutes: 1)
+        : _delayUntilNextMinute(now);
+    _clockTimer = Timer(delay, _onClockTick);
   }
 
-  void _checkMedicationDay() {
-    unawaited(_refreshForNewDay());
-    _scheduleMidnightRefresh();
+  static Duration _delayUntilNextMinute(DateTime now) {
+    final nextMinute = now.isUtc
+        ? DateTime.utc(now.year, now.month, now.day, now.hour, now.minute + 1)
+        : DateTime(now.year, now.month, now.day, now.hour, now.minute + 1);
+    final delay = nextMinute.difference(now);
+    return delay > Duration.zero ? delay : const Duration(minutes: 1);
   }
 
-  Future<void> _refreshForNewDay() async {
+  void _onClockTick() {
+    final now = _clock();
+    if (now == _lastClockTick) {
+      // Avoid tight reschedules when a test passes a frozen clock near :59.
+      _scheduleClockTick(forceFullMinute: true);
+      return;
+    }
+    _lastClockTick = now;
+    unawaited(_refreshForClock());
+    _scheduleClockTick();
+  }
+
+  void _onAppPaused() {
+    _clockTimer?.cancel();
+    _clockTimer = null;
+  }
+
+  void _onAppResumed() {
+    _lastClockTick = _clock();
+    unawaited(_refreshForClock());
+    _scheduleClockTick();
+  }
+
+  Future<void> _refreshForClock() async {
     try {
-      await _repository.refreshForNewDay();
+      await _repository.refreshForClock();
     } on Exception catch (error, stack) {
       FlutterError.reportError(
         FlutterErrorDetails(exception: error, stack: stack, library: 'GranPal'),
@@ -126,6 +157,18 @@ class _GranPalAppState extends State<GranPalApp> {
           }
         case DemoAction.caregiverAlert:
           await _repository.triggerSos(initialStatus: DeliveryStatus.delivered);
+        case DemoAction.missNextDose:
+          final missed = await _repository.missNextDose();
+          if (missed == null && context.mounted) {
+            await showDialog<bool>(
+              context: context,
+              builder: (_) => const GranPalActionDialog<bool>(
+                title: 'No doses left to miss',
+                message: 'Every scheduled dose today is already confirmed or missed.',
+                choices: [(label: 'Close', value: true)],
+              ),
+            );
+          }
         case DemoAction.designGallery:
           await Navigator.of(context).push<void>(
             MaterialPageRoute(builder: (_) => const DesignGalleryScreen()),

@@ -18,6 +18,10 @@ abstract final class GranPalDemoConstants {
   /// E4: "Remind me later" snooze interval.
   static const Duration medicationSnoozeDuration = Duration(minutes: 15);
 
+  /// Missed-dose rule (plan.md): unconfirmed doses turn missed 60 minutes
+  /// after their scheduled time; "Remind me later" does not move this.
+  static const Duration missedDoseGracePeriod = Duration(minutes: 60);
+
   /// Default active older adult ID in the demo.
   static const String defaultElderId = 'grandpa';
 

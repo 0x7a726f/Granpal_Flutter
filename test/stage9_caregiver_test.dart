@@ -2,9 +2,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:granpal/data/data.dart';
 import 'package:granpal/main.dart';
+import 'package:granpal/screens/caregiver/caregiver_alerts_screen.dart';
 import 'package:granpal/theme/theme.dart';
 import 'package:granpal/widgets/molecules/granpal_menu_row.dart';
 import 'package:granpal/widgets/molecules/granpal_selection_option.dart';
+import 'package:granpal/widgets/molecules/medication_dose_card.dart';
 import 'package:material_ui/material_ui.dart';
 
 Future<void> _launchCaregiver(
@@ -450,5 +452,160 @@ void main() {
         await repository.cancelActiveSos();
       }
     });
+
+    testWidgets(
+      'C5 updates live to False alarm and green call button after cancel',
+      (tester) async {
+        final repository = GranPalRepository(
+          InMemoryGranPalDatabase(),
+          clock: () => now,
+        );
+        await repository.initialize();
+        final sos = await repository.triggerSos(
+          initialStatus: DeliveryStatus.delivered,
+        );
+        await tester.binding.setSurfaceSize(const Size(412, 917));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: GranPalTheme.light(),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: FilledButton(
+                    onPressed: () =>
+                        Navigator.of(context)
+                            .push(caregiverEmergencyRoute(repository, sos.id)),
+                    child: const Text('Open C5'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await _tap(tester, 'Open C5');
+
+        FilledButton callButton() => tester.widget<FilledButton>(
+          find.ancestor(
+            of: find.text('Call Grandpa'),
+            matching: find.byWidgetPredicate((w) => w is FilledButton),
+          ),
+        );
+        expect(find.text('SOS alert'), findsOneWidget);
+        expect(
+          callButton().style!.backgroundColor!.resolve({}),
+          GranPalColors.emergency,
+        );
+
+        await repository.cancelActiveSos();
+        await tester.pumpAndSettle();
+
+        expect(find.text('False alarm'), findsOneWidget);
+        expect(find.text('Grandpa said he was fine'), findsOneWidget);
+        expect(
+          callButton().style!.backgroundColor!.resolve({}),
+          GranPalColors.actionPrimary,
+        );
+      },
+    );
+
+    testWidgets(
+      'Updated ago refreshes each minute across C1, C2 and C5, and respects lifecycle',
+      (tester) async {
+        var current = DateTime(2026, 12, 10, 14, 5);
+        final db = InMemoryGranPalDatabase();
+        await tester.binding.setSurfaceSize(const Size(412, 917));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await db.initialize(referenceTime: current);
+        await db.saveSettings(
+          const AppSettings(selectedRole: AppRole.caregiver),
+        );
+        await tester.pumpWidget(GranPalApp(database: db, clock: () => current));
+        await tester.pumpAndSettle();
+
+        // C1 starts at 2 min ago, then updates automatically after 1 minute.
+        expect(find.text('Connected · Updated 2 min ago'), findsOneWidget);
+        expect(find.text('Updated 2 min ago'), findsOneWidget);
+        current = current.add(const Duration(minutes: 1));
+        await tester.pump(const Duration(minutes: 1));
+        expect(find.text('Connected · Updated 3 min ago'), findsOneWidget);
+        expect(find.text('Updated 3 min ago'), findsOneWidget);
+
+        // C2 Location tab updates automatically while open.
+        await _tab(tester, 'Location');
+        expect(find.text('Updated 3 min ago'), findsOneWidget);
+        current = current.add(const Duration(minutes: 1));
+        await tester.pump(const Duration(minutes: 1));
+        expect(find.text('Updated 4 min ago'), findsOneWidget);
+
+        // C5 Emergency alert updates automatically while open.
+        await _tab(tester, 'Home');
+        await _tap(tester, 'View alerts');
+        await _tap(tester, 'Grandpa needs help');
+        expect(find.text('Updated 4 min ago'), findsOneWidget);
+        current = current.add(const Duration(minutes: 1));
+        await tester.pump(const Duration(minutes: 1));
+        expect(find.text('Updated 5 min ago'), findsOneWidget);
+
+        // Pausing stops background ticks; resuming refreshes right away.
+        for (final state in const [
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        current = current.add(const Duration(minutes: 3));
+        await tester.pump(const Duration(minutes: 3));
+        expect(find.text('Updated 5 min ago'), findsOneWidget);
+
+        for (final state in const [
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        await tester.pump();
+        expect(find.text('Updated 8 min ago'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'shared clock timer turns an Upcoming dose Pending at its due minute on C3',
+      (tester) async {
+        var current = DateTime(2026, 12, 10, 19, 59);
+        final db = InMemoryGranPalDatabase();
+        await tester.binding.setSurfaceSize(const Size(412, 917));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await db.initialize(referenceTime: current);
+        await db.saveSettings(
+          const AppSettings(selectedRole: AppRole.caregiver),
+        );
+        await tester.pumpWidget(GranPalApp(database: db, clock: () => current));
+        await tester.pumpAndSettle();
+
+        await _tab(tester, 'Medications');
+        final eveningCard = find.widgetWithText(
+          MedicationDoseCard,
+          'Evening medication',
+        );
+        await tester.scrollUntilVisible(eveningCard, 150);
+        expect(
+          find.descendant(of: eveningCard, matching: find.text('Upcoming')),
+          findsOneWidget,
+        );
+
+        current = DateTime(2026, 12, 10, 20, 0);
+        await tester.pump(const Duration(minutes: 1));
+        expect(
+          find.descendant(
+            of: eveningCard,
+            matching: find.text('Pending · waiting for Grandpa'),
+          ),
+          findsOneWidget,
+        );
+      },
+    );
   });
 }

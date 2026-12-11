@@ -10,6 +10,7 @@ enum DemoAction {
   fall('Trigger fall'),
   medication('Trigger medication reminder'),
   caregiverAlert('Trigger caregiver alert'),
+  missNextDose('Miss the next dose'),
   designGallery('Design gallery');
 
   const DemoAction(this.label);
@@ -25,7 +26,10 @@ Future<DemoAction?> showDemoControls(
     DemoAction.switchRole,
     DemoAction.reset,
     if (role == AppRole.elder) ...[DemoAction.fall, DemoAction.medication],
-    if (role == AppRole.caregiver) DemoAction.caregiverAlert,
+    if (role == AppRole.caregiver) ...[
+      DemoAction.caregiverAlert,
+      DemoAction.missNextDose,
+    ],
     if (kDebugMode) DemoAction.designGallery,
   ];
 

@@ -137,73 +137,97 @@ void main() {
         });
       });
 
-      test(
-        'a new day clears today’s confirmations but keeps history',
-        () async {
-          final database = storage.open();
-          var repository = await _repo(database, DateTime(2026, 12, 10, 14, 5));
-          final vitaminD = repository.activeMedications[1];
-          await repository.confirmDose(vitaminD.id);
-          final history = repository.doseConfirmations.length;
+      test('a new day clears today’s confirmations and records unconfirmed doses as missed', () async {
+        final database = storage.open();
+        var repository = await _repo(database, DateTime(2026, 12, 10, 14, 5));
+        final vitaminD = repository.activeMedications[1];
+        await repository.confirmDose(vitaminD.id);
+        final history = repository.doseConfirmations.length;
 
-          repository = await _repo(database, DateTime(2026, 12, 11, 9));
-          final nextDay = repository.activeMedications[1];
-          expect(nextDay.todayStatus, MedicationStatus.upcoming);
-          expect(nextDay.todayConfirmedAt, isNull);
-          expect(repository.doseConfirmations.length, history);
-        },
-      );
+        repository = await _repo(database, DateTime(2026, 12, 11, 8, 30));
+        final nextDay = repository.activeMedications[1];
+        expect(nextDay.todayStatus, MedicationStatus.upcoming);
+        expect(nextDay.todayConfirmedAt, isNull);
+        // Evening medication was never confirmed on 10 Dec, so midnight
+        // rollover saves it in history as missed.
+        expect(repository.doseConfirmations.length, history + 1);
+        final missedEvening = repository.doseConfirmations.singleWhere(
+          (dose) => dose.id == 'conf_med_evening_20261210',
+        );
+        expect(missedEvening.wasMissed, isTrue);
+        expect(missedEvening.recordedAt, DateTime(2026, 12, 10, 20));
+      });
 
-      test('an Upcoming dose reads as Pending once its time passes', () async {
+      test('an Upcoming dose reads as Pending at dose time and Missed after 60 minutes', () async {
         final database = storage.open();
         var repository = await _repo(database, DateTime(2026, 12, 10, 13));
         expect(
           repository.activeMedications[1].todayStatus,
           MedicationStatus.upcoming,
         );
-        // Same day, later: nothing was saved in between.
-        repository = await _repo(database, DateTime(2026, 12, 10, 19, 45));
+        // Same day, within the 60-minute window: Pending.
+        repository = await _repo(database, DateTime(2026, 12, 10, 14, 30));
         expect(
           repository.activeMedications[1].todayStatus,
           MedicationStatus.pending,
         );
         expect(repository.nextMedication?.name, 'Vitamin D');
+        // Same day, 60+ minutes past due with no confirmation: Missed.
+        repository = await _repo(database, DateTime(2026, 12, 10, 19, 45));
+        expect(
+          repository.activeMedications[1].todayStatus,
+          MedicationStatus.missed,
+        );
+        expect(repository.nextMedication?.name, 'Vitamin D');
       });
 
-      test(
-        'a Weekly medication shows and reminds only on its weekday',
-        () async {
-          final database = storage.open();
-          var repository = await _repo(database, _thursday);
-          final weekly = await repository.addMedication(
-            name: 'Calcium',
-            dosage: '1 tablet',
-            scheduledHour: 9,
-            scheduledMinute: 0,
-            frequency: MedicationFrequency.weekly,
-          );
-          // Added at 13:00, after its 09:00 time: due today.
-          expect(
-            repository.unconfirmedMedications.map((m) => m.id),
-            contains(weekly.id),
-          );
+      test('a Weekly medication shows and reminds only on its weekday', () async {
+        final database = storage.open();
+        var repository = await _repo(database, _thursday);
+        final weekly = await repository.addMedication(
+          name: 'Calcium',
+          dosage: '1 tablet',
+          scheduledHour: 9,
+          scheduledMinute: 0,
+          frequency: MedicationFrequency.weekly,
+        );
+        // Added at 13:00, after its 09:00 time: due today.
+        expect(
+          repository.unconfirmedMedications.map((m) => m.id),
+          contains(weekly.id),
+        );
 
-          // Friday: not in today's schedule, so no card and no reminder.
-          repository = await _repo(database, DateTime(2026, 12, 11, 10));
-          expect(
-            repository.activeMedications.map((m) => m.id),
-            isNot(contains(weekly.id)),
-          );
-          expect(repository.nextElderReminder?.id, isNot(weekly.id));
+        // Friday: not in today's schedule, so no card and no reminder, and
+        // Thursday's unconfirmed dose was saved in history as missed.
+        repository = await _repo(database, DateTime(2026, 12, 11, 10));
+        expect(
+          repository.activeMedications.map((m) => m.id),
+          isNot(contains(weekly.id)),
+        );
+        expect(repository.nextElderReminder?.id, isNot(weekly.id));
+        expect(
+          repository.doseConfirmations.any(
+            (dose) => dose.id == 'conf_${weekly.id}_20261210' && dose.wasMissed,
+          ),
+          isTrue,
+        );
 
-          // Next Thursday: back, due after 09:00.
-          repository = await _repo(database, DateTime(2026, 12, 17, 10));
-          final back = repository.activeMedications.singleWhere(
-            (m) => m.id == weekly.id,
-          );
-          expect(back.todayStatus, MedicationStatus.pending);
-        },
-      );
+        // Saturday: Friday wasn't a Weekly day, so no missed entry for Friday.
+        repository = await _repo(database, DateTime(2026, 12, 12, 10));
+        expect(
+          repository.doseConfirmations.any(
+            (dose) => dose.id == 'conf_${weekly.id}_20261211',
+          ),
+          isFalse,
+        );
+
+        // Next Thursday: back, pending within 60 minutes of 09:00.
+        repository = await _repo(database, DateTime(2026, 12, 17, 9, 30));
+        final back = repository.activeMedications.singleWhere(
+          (m) => m.id == weekly.id,
+        );
+        expect(back.todayStatus, MedicationStatus.pending);
+      });
     });
   }
 

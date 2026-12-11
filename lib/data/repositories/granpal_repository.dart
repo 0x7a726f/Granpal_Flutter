@@ -21,6 +21,7 @@ class GranPalRepository extends ChangeNotifier {
   DateTime get now => _clock();
 
   bool _isLoaded = false;
+  bool _checkingMissedDoses = false;
   int? _loadedMedicationDay;
   int _idCounter = 0;
   final _doseActionsInProgress = <String>{};
@@ -79,18 +80,25 @@ class GranPalRepository extends ChangeNotifier {
 
   /// Chronologically sorted medications for [activeElder] (C3, E1, E4).
   /// Today's schedule: a Weekly medication is left out on its other days.
-  /// A saved Upcoming dose whose time has passed reads as Pending, so C1,
-  /// C3 and E4 agree with the clock without waiting for the next day.
+  /// Unconfirmed doses follow the clock: Upcoming before their time, Pending
+  /// for 60 minutes, and Missed ("Not confirmed by Grandpa") after 60 minutes.
   List<Medication> get activeMedications {
     final now = _clock();
     return List.unmodifiable(
       _medications
           .where((m) => m.elderId == activeElder.id && m.isScheduledOn(now))
-          .map(
-            (m) => m.todayStatus == MedicationStatus.upcoming && m.isDueAt(now)
-                ? m.copyWith(todayStatus: MedicationStatus.pending)
-                : m,
-          ),
+          .map((m) {
+            if (m.todayStatus == MedicationStatus.confirmed ||
+                m.todayStatus == MedicationStatus.missed) {
+              return m;
+            }
+            final live = unconfirmedDoseStatus(
+              now,
+              m.scheduledHour,
+              m.scheduledMinute,
+            );
+            return live == m.todayStatus ? m : m.copyWith(todayStatus: live);
+          }),
     );
   }
 
@@ -110,6 +118,7 @@ class GranPalRepository extends ChangeNotifier {
     return available
             .where(
               (medication) =>
+                  medication.todayStatus == MedicationStatus.missed ||
                   medication.todayStatus == MedicationStatus.pending,
             )
             .firstOrNull ??
@@ -117,12 +126,15 @@ class GranPalRepository extends ChangeNotifier {
   }
 
   /// Next actionable medication shown on E1 Home and C1 Dashboard
-  /// (prioritizes pending, then upcoming, then falls back to latest dose).
+  /// (prioritizes missed/pending, then upcoming, then falls back to latest dose).
   Medication? get nextMedication {
     final meds = activeMedications;
     if (meds.isEmpty) return null;
     for (final med in meds) {
-      if (med.todayStatus == MedicationStatus.pending) return med;
+      if (med.todayStatus == MedicationStatus.missed ||
+          med.todayStatus == MedicationStatus.pending) {
+        return med;
+      }
     }
     for (final med in meds) {
       if (med.todayStatus == MedicationStatus.upcoming) return med;
@@ -219,6 +231,100 @@ class GranPalRepository extends ChangeNotifier {
     if (loadedDay == null || medicationDayKey(_clock()) <= loadedDay) return;
     await initialize();
   }
+
+  /// Refreshes clock-driven UI (such as "Updated … ago" labels and due dose
+  /// statuses), marks any newly overdue doses as missed, and reloads the
+  /// schedule if the local calendar day changed.
+  Future<List<AlertEvent>> refreshForClock() async {
+    final loadedDay = _loadedMedicationDay;
+    if (loadedDay == null) return const [];
+    if (medicationDayKey(_clock()) > loadedDay) {
+      await initialize();
+      return const [];
+    }
+    final result = await _markOverdueDosesMissed();
+    if (!result.changed) notifyListeners();
+    return result.alerts;
+  }
+
+  /// Persists any scheduled doses that crossed 60 minutes past their time
+  /// without confirmation and creates C10 alerts when the C9 switch is on.
+  Future<List<AlertEvent>> checkMissedDoses() async =>
+      (await _markOverdueDosesMissed()).alerts;
+
+  Future<({bool changed, List<AlertEvent> alerts})>
+  _markOverdueDosesMissed() async {
+    if (_checkingMissedDoses || !_isLoaded) {
+      return (changed: false, alerts: const <AlertEvent>[]);
+    }
+    _checkingMissedDoses = true;
+    try {
+      final now = _clock();
+      final dayKey = medicationDayKey(now);
+      final elder = activeElder;
+      var changed = false;
+      final createdAlerts = <AlertEvent>[];
+
+      for (final med in _medications) {
+        if (med.elderId != elder.id || !med.isScheduledOn(now)) continue;
+        if (med.todayStatus == MedicationStatus.confirmed ||
+            med.todayStatus == MedicationStatus.missed) {
+          continue;
+        }
+        if (!med.isMissedAt(now)) continue;
+
+        await _database.upsertMedication(
+          med.copyWith(todayStatus: MedicationStatus.missed),
+        );
+        changed = true;
+
+        if (_settings.missedMedicationAlertsEnabled) {
+          final alertId = 'alert_missed_${med.id}_$dayKey';
+          if (!_alerts.any((alert) => alert.id == alertId)) {
+            final missedAt = DateTime(
+              now.year,
+              now.month,
+              now.day,
+              med.scheduledHour,
+              med.scheduledMinute,
+            ).add(GranPalDemoConstants.missedDoseGracePeriod);
+            final alert = _missedMedicationAlert(
+              id: alertId,
+              medication: med,
+              elderName: elder.name,
+              timestamp: missedAt.isAfter(now) ? now : missedAt,
+            );
+            await _database.upsertAlert(alert);
+            createdAlerts.add(alert);
+          }
+        }
+      }
+
+      if (changed) await _reload();
+      return (
+        changed: changed,
+        alerts: List<AlertEvent>.unmodifiable(createdAlerts),
+      );
+    } finally {
+      _checkingMissedDoses = false;
+    }
+  }
+
+  AlertEvent _missedMedicationAlert({
+    required String id,
+    required Medication medication,
+    required String elderName,
+    required DateTime timestamp,
+  }) => AlertEvent(
+    id: id,
+    elderId: medication.elderId,
+    type: AlertType.missedMedication,
+    tone: AlertTone.warning,
+    title: medication.name,
+    subtitle: 'Not confirmed by $elderName',
+    timestamp: timestamp,
+    isActive: false,
+  );
 
   Future<void> _reload() async {
     _people = await _database.getPeople();
@@ -372,18 +478,66 @@ class GranPalRepository extends ChangeNotifier {
         );
       });
 
-  /// Elder taps "Remind me later" on E4.
+  /// Elder taps "Remind me later" on E4. Snoozing does not move the 60-minute
+  /// missed-dose deadline, so an already-missed dose keeps its missed status.
   Future<void> snoozeMedication(
     String medicationId, {
     Duration duration = GranPalDemoConstants.medicationSnoozeDuration,
   }) => _updateUnconfirmedDose(medicationId, (medication, now) {
+    final keepMissed = medication.isMissedAt(now);
     return _database.upsertMedication(
       medication.copyWith(
-        todayStatus: MedicationStatus.pending,
+        todayStatus: keepMissed
+            ? MedicationStatus.missed
+            : MedicationStatus.pending,
         snoozedUntil: now.add(duration),
       ),
     );
   });
+
+  /// Demo Controls action: immediately marks the next pending or upcoming dose
+  /// as missed so the evaluator does not need to wait 60 minutes.
+  Future<({Medication medication, AlertEvent? alert})?> missNextDose() async {
+    await refreshForNewDay();
+    final candidates = activeMedications.where(
+      (medication) =>
+          medication.todayStatus == MedicationStatus.pending ||
+          medication.todayStatus == MedicationStatus.upcoming,
+    );
+    final target =
+        candidates
+            .where(
+              (medication) =>
+                  medication.todayStatus == MedicationStatus.pending,
+            )
+            .firstOrNull ??
+        candidates.firstOrNull;
+    if (target == null) return null;
+
+    final now = _clock();
+    final updated = target.copyWith(
+      todayStatus: MedicationStatus.missed,
+      clearSnoozedUntil: true,
+    );
+    await _database.upsertMedication(updated);
+
+    AlertEvent? createdAlert;
+    if (_settings.missedMedicationAlertsEnabled) {
+      final alertId = 'alert_missed_${target.id}_${medicationDayKey(now)}';
+      if (!_alerts.any((alert) => alert.id == alertId)) {
+        createdAlert = _missedMedicationAlert(
+          id: alertId,
+          medication: target,
+          elderName: activeElder.name,
+          timestamp: now,
+        );
+        await _database.upsertAlert(createdAlert);
+      }
+    }
+
+    await _reload();
+    return (medication: updated, alert: createdAlert);
+  }
 
   Future<void> _updateUnconfirmedDose(
     String medicationId,

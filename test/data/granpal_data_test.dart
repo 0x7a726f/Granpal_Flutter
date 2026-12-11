@@ -193,7 +193,7 @@ void main() {
         );
 
         final confirmationCount = repo.doseConfirmations.length;
-        now = DateTime(2027, 1, 1, 9);
+        now = DateTime(2027, 1, 1, 8, 30);
         await repo.refreshForNewDay();
         expect(medication('med_morning').todayStatus, MedicationStatus.pending);
         expect(medication('med_morning').todayConfirmedAt, isNull);
@@ -207,7 +207,20 @@ void main() {
         expect(medication('med_vitamin_d').suggestionOutcomeNote, isNull);
         expect(repo.reminderSuggestions, isEmpty);
         expect(repo.selectedRole, AppRole.caregiver);
-        expect(repo.doseConfirmations, hasLength(confirmationCount));
+        // Vitamin D and Evening were never confirmed on 2026-12-31, so
+        // midnight rollover saves both in history as missed.
+        expect(repo.doseConfirmations, hasLength(confirmationCount + 2));
+        expect(
+          repo.doseConfirmations
+              .where(
+                (dose) =>
+                    dose.wasMissed &&
+                    dose.recordedAt.year == 2026 &&
+                    dose.recordedAt.day == 31,
+              )
+              .map((dose) => dose.medicationId),
+          containsAll(['med_vitamin_d', 'med_evening']),
+        );
 
         await repo.confirmDose('med_morning');
         await repo.initialize();
@@ -215,7 +228,7 @@ void main() {
           medication('med_morning').todayStatus,
           MedicationStatus.confirmed,
         );
-        expect(repo.doseConfirmations, hasLength(confirmationCount + 1));
+        expect(repo.doseConfirmations, hasLength(confirmationCount + 3));
       },
     );
 
