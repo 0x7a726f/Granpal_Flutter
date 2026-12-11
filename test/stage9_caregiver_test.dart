@@ -561,4 +561,26 @@ void main() {
       }
     });
   });
+
+  testWidgets('the C2 map is built only once Location is opened, then kept', (
+    tester,
+  ) async {
+    final db = InMemoryGranPalDatabase();
+    await _launchCaregiver(tester, db, DateTime(2026, 12, 10, 14, 5));
+    final maps = find.byType(GranPalMapCard, skipOffstage: false);
+    // Home: only C1's small map. The hidden Location tab has no map yet, so
+    // it downloads no tiles before anyone looks at it.
+    expect(maps, findsOneWidget);
+    expect(find.text('Grandpa’s location', skipOffstage: false), findsNothing);
+
+    await _tab(tester, 'Location');
+    expect(maps, findsNWidgets(2));
+    final c2 = tester.state(maps.last);
+
+    // Back on Home the C2 map stays built, so its pan and zoom are kept.
+    await _tab(tester, 'Home');
+    expect(maps, findsNWidgets(2));
+    await _tab(tester, 'Location');
+    expect(identical(tester.state(maps.last), c2), isTrue);
+  });
 }

@@ -44,13 +44,24 @@ class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
   CaregiverDestination _destination = CaregiverDestination.home;
   bool _savingSuggestion = false;
 
+  /// Whether the Location tab has been opened. The tabs stay built in the
+  /// IndexedStack, so without this the hidden C2 map would download map
+  /// tiles before anyone looks at it (OpenStreetMap's tile policy asks apps
+  /// not to). Once opened it stays built, so its pan and zoom are kept.
+  bool _locationOpened = false;
+
   void _openPage(Widget page) {
     if (ModalRoute.isCurrentOf(context) != true) return;
     Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => page));
   }
 
   void _selectDestination(CaregiverDestination destination) {
-    setState(() => _destination = destination);
+    setState(() {
+      _destination = destination;
+      if (destination == CaregiverDestination.location) {
+        _locationOpened = true;
+      }
+    });
   }
 
   void _openEmergency(AlertEvent alert) {
@@ -267,10 +278,13 @@ class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
                         CaregiverAlertsScreen(repository: repository),
                       ),
                     ),
-                    _locationPage(
-                      elderName,
-                      repository.activeElder.lastKnownLocation,
-                    ),
+                    if (_locationOpened)
+                      _locationPage(
+                        elderName,
+                        repository.activeElder.lastKnownLocation,
+                      )
+                    else
+                      const SizedBox.shrink(),
                     MedicationList(
                       medications: repository.activeMedications,
                       elderName: elderName,

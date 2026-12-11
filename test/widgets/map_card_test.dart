@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:granpal/data/data.dart';
@@ -27,11 +30,126 @@ Future<void> _pump(WidgetTester tester, Widget card) async {
   await tester.pump();
 }
 
+/// A tile provider that counts how many are made and closed, and serves a
+/// 1 px picture instead of using the network.
+class _CountingTileProvider extends TileProvider {
+  _CountingTileProvider() {
+    made++;
+  }
+
+  static int made = 0;
+  static int closed = 0;
+
+  static final _pixel = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+  );
+
+  @override
+  ImageProvider getImage(TileCoordinates coordinates, TileLayer options) =>
+      MemoryImage(_pixel);
+
+  @override
+  void dispose() {
+    closed++;
+    super.dispose();
+  }
+}
+
 Rect _mapRect(WidgetTester tester) =>
     tester.getRect(find.byType(ClipRRect).first);
 
 void main() {
-  tearDown(() => GranPalMapCard.tileSource = MapTileSource.openStreetMap);
+  tearDown(() {
+    GranPalMapCard.tileSource = MapTileSource.openStreetMap;
+    GranPalMapCard.tileProviderFactory = GranPalMapCard.defaultTileProvider;
+  });
+
+  testWidgets('a map keeps one tile connection while the label changes', (
+    tester,
+  ) async {
+    _CountingTileProvider.made = 0;
+    _CountingTileProvider.closed = 0;
+    GranPalMapCard.tileProviderFactory = _CountingTileProvider.new;
+
+    // The minute clock redraws the card with a new time: same connection.
+    for (var minutes = 0; minutes < 3; minutes++) {
+      await _pump(
+        tester,
+        GranPalMapCard(
+          location: _location,
+          now: _now.add(Duration(minutes: minutes)),
+        ),
+      );
+      expect(find.text('Updated ${2 + minutes} min ago'), findsOneWidget);
+    }
+    expect(_CountingTileProvider.made, 1);
+    expect(_CountingTileProvider.closed, 0);
+
+    // Leaving the screen closes it.
+    await tester.pumpWidget(const SizedBox());
+    expect(_CountingTileProvider.closed, 1);
+  });
+
+  testWidgets('the OpenStreetMap credit opens the licence page', (
+    tester,
+  ) async {
+    const channel = MethodChannel('granpal/links');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final opened = <Object?>[];
+    var browserAvailable = true;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      opened.add('${call.method} ${call.arguments}');
+      return browserAvailable;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    var cardTaps = 0;
+    await _pump(
+      tester,
+      GranPalMapCard(location: _location, now: _now, onTap: () => cardTaps++),
+    );
+    final credit = find.byKey(GranPalMapCard.attributionKey);
+
+    // On C1 the credit opens the licence, not the Location tab.
+    await tester.tap(credit);
+    await tester.pumpAndSettle();
+    expect(opened, ['open https://www.openstreetmap.org/copyright']);
+    expect(cardTaps, 0);
+    expect(find.byType(SnackBar), findsNothing);
+
+    // Without a browser (the web preview), a snackbar gives the address.
+    browserAvailable = false;
+    await tester.tap(credit);
+    await tester.pump();
+    expect(
+      find.text(
+        'Map data © OpenStreetMap contributors. '
+        'Licence: openstreetmap.org/copyright',
+      ),
+      findsOneWidget,
+    );
+
+    // On C2 screen readers announce it as a link. (On C1 the whole card is
+    // one button that opens the Location tab.)
+    await tester.pumpWidget(const SizedBox());
+    await _pump(
+      tester,
+      GranPalMapCard(
+        location: _location,
+        now: _now,
+        size: MapCardSize.large,
+        interactive: true,
+      ),
+    );
+    expect(
+      tester.getSemantics(credit),
+      matchesSemantics(
+        isLink: true,
+        hasTapAction: true,
+        label: '© OpenStreetMap contributors, opens the map licence',
+      ),
+    );
+  });
 
   testWidgets('the three Figma sizes keep their map heights', (tester) async {
     for (final (size, height) in [

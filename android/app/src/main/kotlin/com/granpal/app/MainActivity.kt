@@ -59,5 +59,28 @@ class MainActivity : FlutterActivity() {
                     }
                 }
             }
+        // Opens only OpenStreetMap's copyright page (the map credit's link).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "granpal/links")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "open") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+
+                val uri = (call.arguments as? String)?.let { Uri.parse(it) }
+                if (uri == null || uri.scheme != "https" ||
+                    uri.host != "www.openstreetmap.org" || uri.path != "/copyright"
+                ) {
+                    result.success(false)
+                    return@setMethodCallHandler
+                }
+
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    result.success(true)
+                } catch (_: ActivityNotFoundException) {
+                    result.success(false)
+                }
+            }
     }
 }

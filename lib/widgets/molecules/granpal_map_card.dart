@@ -3,6 +3,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/models/location_snapshot.dart';
+import '../../services/map_licence.dart';
 import '../../theme/theme.dart';
 
 /// The three Figma Map Card sizes (GranPal/Map Card, 94:509).
@@ -71,6 +72,15 @@ class GranPalMapCard extends StatefulWidget {
   /// Sent with every tile request, as the OpenStreetMap tile policy asks.
   static const String userAgentPackageName = 'com.granpal.app';
 
+  /// Makes the tile provider (and with it the HTTP connection) of one map.
+  /// Called once per map while it is on screen. Tests swap in a provider
+  /// that counts how many are made and never uses the network.
+  @visibleForTesting
+  static TileProvider Function() tileProviderFactory = defaultTileProvider;
+
+  static TileProvider defaultTileProvider() =>
+      NetworkTileProvider(silenceExceptions: true);
+
   /// Street level: about 400 m across a 364 dp card.
   static const double zoom = 16;
 
@@ -79,6 +89,9 @@ class GranPalMapCard extends StatefulWidget {
 
   /// Credit that OpenStreetMap's licence asks every map to show.
   static const String attribution = '© OpenStreetMap contributors';
+
+  /// Finds the credit (a link to the map licence) in tests.
+  static const Key attributionKey = _Attribution.creditKey;
 
   final LocationSnapshot? location;
 
@@ -221,11 +234,7 @@ class _GranPalMapCardState extends State<GranPalMapCard> {
         ),
       ),
       children: [
-        TileLayer(
-          urlTemplate: GranPalMapCard.tileUrl,
-          userAgentPackageName: GranPalMapCard.userAgentPackageName,
-          tileProvider: NetworkTileProvider(silenceExceptions: true),
-        ),
+        const _OpenStreetMapTiles(),
         MarkerLayer(
           markers: [
             Marker(
@@ -241,6 +250,32 @@ class _GranPalMapCardState extends State<GranPalMapCard> {
     // A still map must not catch the taps and drags of the page around it.
     return widget.interactive ? map : IgnorePointer(child: map);
   }
+}
+
+/// The OpenStreetMap tile layer, with one tile provider for as long as the
+/// map is on screen.
+///
+/// A provider made in `build` would open a new HTTP connection every time
+/// the card redraws (for example when "Updated 2 min ago" changes each
+/// minute) and never close the old one: `TileLayer` closes only the
+/// provider it has when it is removed. Here the provider is made once, and
+/// `TileLayer` closes it when this map leaves the screen.
+class _OpenStreetMapTiles extends StatefulWidget {
+  const _OpenStreetMapTiles();
+
+  @override
+  State<_OpenStreetMapTiles> createState() => _OpenStreetMapTilesState();
+}
+
+class _OpenStreetMapTilesState extends State<_OpenStreetMapTiles> {
+  late final TileProvider _provider = GranPalMapCard.tileProviderFactory();
+
+  @override
+  Widget build(BuildContext context) => TileLayer(
+    urlTemplate: GranPalMapCard.tileUrl,
+    userAgentPackageName: GranPalMapCard.userAgentPackageName,
+    tileProvider: _provider,
+  );
 }
 
 /// Figma's location marker: a 16 dp green dot with a 2 dp white ring on a
@@ -321,24 +356,67 @@ class _DrawnMapPainter extends CustomPainter {
 
 /// OpenStreetMap credit in the bottom corner, as its licence requires.
 /// Smaller than our 14 dp caption so it does not cover the map.
+///
+/// Tapping it opens OpenStreetMap's copyright page, as their attribution
+/// guidelines ask. The tap area reaches a little past the label so it is
+/// easier to hit. Where the page cannot open (the web preview), a snackbar
+/// gives its address instead.
 class _Attribution extends StatelessWidget {
   const _Attribution();
+
+  /// Finds the credit in tests.
+  static const Key creditKey = ValueKey('granpal-map-attribution');
+
+  Future<void> _openLicence(BuildContext context) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (await MapLicence.open()) return;
+    messenger
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Map data ${GranPalMapCard.attribution}. Licence: '
+            '${MapLicence.readableAddress}',
+          ),
+        ),
+      );
+  }
 
   @override
   Widget build(BuildContext context) => Align(
     alignment: Alignment.bottomRight,
-    child: Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: GranPalSpacing.space4,
-        vertical: 2,
-      ),
-      color: GranPalColors.bgSurface.withValues(alpha: 0.8),
-      child: Text(
-        GranPalMapCard.attribution,
-        style: GranPalTextStyles.caption.copyWith(
-          fontSize: 11,
-          height: 1.3,
-          color: GranPalColors.textSecondary,
+    child: Semantics(
+      container: true,
+      link: true,
+      label: '${GranPalMapCard.attribution}, opens the map licence',
+      onTap: () => _openLicence(context),
+      excludeSemantics: true,
+      child: GestureDetector(
+        key: creditKey,
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _openLicence(context),
+        child: Padding(
+          padding: const EdgeInsets.only(
+            left: GranPalSpacing.space12,
+            top: GranPalSpacing.space12,
+          ),
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: GranPalSpacing.space4,
+              vertical: 2,
+            ),
+            color: GranPalColors.bgSurface.withValues(alpha: 0.8),
+            child: Text(
+              GranPalMapCard.attribution,
+              style: GranPalTextStyles.caption.copyWith(
+                fontSize: 11,
+                height: 1.3,
+                color: GranPalColors.textSecondary,
+                decoration: TextDecoration.underline,
+                decorationColor: GranPalColors.textSecondary,
+              ),
+            ),
+          ),
         ),
       ),
     ),
