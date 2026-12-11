@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- OpenStreetMap tiles for the caregiver Map Card (C1, C2, C5). -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="granpal"
         android:name="${applicationName}"

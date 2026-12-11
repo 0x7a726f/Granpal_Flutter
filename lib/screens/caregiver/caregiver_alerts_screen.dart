@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/data.dart';
 import '../../theme/theme.dart';
 import '../../widgets/atoms/granpal_action_button.dart';
-import '../../widgets/molecules/caregiver_location_card.dart';
+import '../../widgets/molecules/granpal_map_card.dart';
 import '../../widgets/molecules/granpal_alert_banner.dart';
 import '../../widgets/molecules/granpal_info_card.dart';
 import '../../widgets/organisms/granpal_top_app_bar.dart';
@@ -162,9 +162,10 @@ class _CaregiverEmergencyScreen extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: GranPalSpacing.space8),
-                  CaregiverLocationCard(
+                  GranPalMapCard(
                     location: location,
                     now: repository.now,
+                    size: MapCardSize.medium,
                   ),
                 ],
               ),

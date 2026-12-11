@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/data.dart';
 import '../../theme/theme.dart';
 import '../../widgets/atoms/granpal_action_button.dart';
-import '../../widgets/molecules/caregiver_location_card.dart';
+import '../../widgets/molecules/granpal_map_card.dart';
 import '../../widgets/molecules/medication_dose_card.dart';
 import '../../widgets/organisms/granpal_elder_selector.dart';
 import '../shared/contact_actions.dart';
@@ -103,7 +103,8 @@ class CaregiverDashboard extends StatelessWidget {
           ),
         ),
         const SizedBox(height: GranPalSpacing.space8),
-        CaregiverLocationCard(
+        // Small Map Card; tapping it opens the Location tab (C2).
+        GranPalMapCard(
           location: elder.lastKnownLocation,
           now: repository.now,
           onTap: onViewLocation,
@@ -113,8 +114,6 @@ class CaregiverDashboard extends StatelessWidget {
           MedicationDoseCard(medication: medication, elderName: elder.name),
         ],
         const SizedBox(height: GranPalSpacing.space16),
-        // Side by side as in Figma when both labels fit on one line;
-        // stacked otherwise (narrow phone or large text).
         // Side by side as in Figma. If a label would wrap, the buttons use
         // Material's 16 dp icon padding; if it still wraps, they stack.
         LayoutBuilder(

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:granpal/data/data.dart';
 import 'package:granpal/main.dart';
 import 'package:granpal/theme/theme.dart';
+import 'package:granpal/widgets/molecules/granpal_map_card.dart';
 import 'package:granpal/widgets/molecules/granpal_menu_row.dart';
 import 'package:granpal/widgets/molecules/granpal_selection_option.dart';
 import 'package:material_ui/material_ui.dart';
@@ -178,9 +179,21 @@ void main() {
         messenger.setMockMethodCallHandler(mapsChannel, null);
       });
       await _launchCaregiver(tester, db, now);
-      // The C1 location card opens the Location tab (C2).
+      // C1 shows a Small Map Card; tapping it opens the Location tab (C2)
+      // with a Large map the caregiver can move (F6).
+      GranPalMapCard mapCard() => tester.widget<GranPalMapCard>(
+        find.byType(GranPalMapCard).hitTestable(),
+      );
+      expect(
+        (mapCard().size, mapCard().interactive),
+        (MapCardSize.small, false),
+      );
       await _tap(tester, 'New shared location');
       expect(find.text('Grandpa’s location'), findsOneWidget);
+      expect(
+        (mapCard().size, mapCard().interactive),
+        (MapCardSize.large, true),
+      );
       expect(find.text('New shared location'), findsOneWidget);
       await _tap(tester, 'Get directions');
       expect(directions.single.method, 'directions');
@@ -206,6 +219,10 @@ void main() {
         findsOneWidget,
       );
       expect(find.text(fall.location!.label), findsOneWidget);
+      expect(
+        tester.widget<GranPalMapCard>(find.byType(GranPalMapCard).last).size,
+        MapCardSize.medium,
+      );
       await _tap(tester, 'Call Grandpa');
       expect(calls.single.method, 'dial');
       expect(calls.single.arguments, elder.phoneNumber);

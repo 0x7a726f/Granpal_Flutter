@@ -27,7 +27,7 @@ Only one emergency is open at a time: a fall, a new SOS or the caregiver demo al
 ## Caregiver demo
 
 1. As Maria, the **Care dashboard** shows Grandpa's card. Tap it to open the list of people: only Grandpa can be chosen; Grandma and Aunt Eleni are faded. **Add a person** creates a pending invitation and copies its link.
-2. Tap the location card to open **Location**. **Get directions** opens Google Maps. **Call Grandpa** opens the Android dialer.
+2. Tap the map to open **Location**. There the map can be moved and zoomed with two fingers; the round button at the top right centres it on Grandpa again. **Get directions** opens Google Maps. **Call Grandpa** opens the Android dialer. The map needs an internet connection; without one, the beige map background and Grandpa's dot still show.
 3. **View alerts** lists alerts by day. The red fall card opens **Emergency alert**; Back returns to the dashboard. While an alert is open, a red card at the top of every caregiver tab opens it too. If Grandpa cancels it, the screen changes to **False alarm** at once. Only Grandpa can close an alert (decision of 10 Dec).
 4. On **Medications**, the suggestion card opens **Move Vitamin D to 14:30?**. **Use 14:30** changes the time from tomorrow; **Keep 14:00** keeps it. The card shows "From tomorrow: 14:30" or "Reminder stays at 14:00" for the rest of that day. A new suggestion can come later, from doses confirmed after the answer.
 5. **More** opens **Connected people** (invite a caregiver), **Grandpa's settings** and **Notifications**. **Save changes** saves; Back without saving keeps the old settings. Fall and SOS alerts cannot be turned off.
@@ -126,6 +126,7 @@ flutter build apk --release
 - **Flutter SDK:** `3.50.2` (stable) / **Dart SDK:** `3.14.2`
 - **Android SDK:** `minSdk 24` (Android 7.0), `compileSdk 36` / `targetSdk 36` (Android 16)
 - **Tested Emulator Image:** Medium Phone, API 37, Google Play, ARM64
+- **Internet:** needed only for the caregiver map (OpenStreetMap). Everything else works offline.
 - **Release APK / Cloud Link:** *(add link here if uploaded externally)*
 
 ### Differences from Phase 2 Prototype *(Optional)*
@@ -146,7 +147,7 @@ flutter build apk --release
 - **Weekly day.** A Weekly card names its day ("Weekly on Thursday"). Figma has no Weekly example.
 - **Read this screen aloud on S0.** Shown but disabled until text-to-speech is added in Stage 10.
 - **Buttons at large font sizes.** At Android font sizes above 130 %, or on screens less than 600 dp tall, the bottom buttons of S0, E2, E4, E5 and the call screen scroll with the content instead of staying fixed. Fixed buttons would cover half the screen. E1 always scrolls as one page, so extra buttons (such as **View active SOS**) never hide the SOS circle. When everything fits, all screens look as in Figma.
-- **No map yet on C1, C2 and C5.** The place and its update time are shown in a card. Figma's map picture (Map Card) will be added later; **Get directions** already opens the real Google Maps.
+- **Real map instead of Figma's drawing.** C1, C2 and C5 show a real OpenStreetMap map (package `flutter_map`, no account or API key), as Figma's Map Card note planned for this phase. The sizes, the green dot and the footer follow Figma. Only the C2 map moves, so the other pages still scroll normally, and C2 adds a **Centre on the location** button that Figma does not have. Street names come from OpenStreetMap, so in Athens they are in Greek. The map shows "© OpenStreetMap contributors", as OpenStreetMap's licence requires; this credit is 11 sp, smaller than our 14 sp caption, so it does not cover the map. With no shared location, Figma's drawn map is shown.
 - **Alert card on every caregiver tab.** While an alert is open, a red card above the tabs opens **Emergency alert**. Figma has no such card; in Stage 10 a notification will also open it.
 - **Emergency alert after a cancel.** If Grandpa cancels, C5 shows the **False alarm** card and **Call Grandpa** turns from red to green. Figma shows only the open alert.
 - **Cancelled fall in Alerts.** A fall alert that Grandpa cancels reads "Possible fall cancelled" in C10. Figma only has "SOS cancelled", which would hide that it was a fall.

@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/data.dart';
 import '../../theme/theme.dart';
 import '../../widgets/atoms/granpal_action_button.dart';
-import '../../widgets/molecules/caregiver_location_card.dart';
+import '../../widgets/molecules/granpal_map_card.dart';
 import '../../widgets/molecules/granpal_alert_banner.dart';
 import '../../widgets/molecules/granpal_info_card.dart';
 import '../../widgets/molecules/granpal_menu_row.dart';
@@ -92,15 +92,20 @@ class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
     }
   }
 
-  /// C2 Location (Figma 243:1092). The Map Card picture is a follow-up;
-  /// until then the place and update time sit in a card.
+  /// C2 Location (Figma 243:1092): a Large Map Card the caregiver can pan
+  /// and zoom (F6), then Get directions.
   Widget _locationPage(String elderName, LocationSnapshot? location) =>
       ListView(
         padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
         children: [
           Text('$elderName’s location', style: GranPalTextStyles.headline),
           const SizedBox(height: GranPalSpacing.space16),
-          CaregiverLocationCard(location: location, now: widget.repository.now),
+          GranPalMapCard(
+            location: location,
+            now: widget.repository.now,
+            size: MapCardSize.large,
+            interactive: true,
+          ),
           const SizedBox(height: GranPalSpacing.space16),
           GranPalActionButton(
             label: 'Get directions',
