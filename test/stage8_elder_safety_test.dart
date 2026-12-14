@@ -169,7 +169,7 @@ void main() {
       await _tap(tester, 'No, keep the alert');
       expect((await _activeAlert(database)).id, started.id);
       await _tap(tester, 'Cancel – I’m fine');
-      await _tap(tester, "Yes, I'm fine");
+      await _tap(tester, 'Yes, I’m fine');
       await tester.pump(const Duration(seconds: 5));
 
       expect(
@@ -201,7 +201,7 @@ void main() {
       findsOneWidget,
     );
     await tester.tap(
-      find.descendant(of: _voiceDialog, matching: find.text("I'm OK")),
+      find.descendant(of: _voiceDialog, matching: find.text('I’m OK')),
     );
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 20));
@@ -255,7 +255,7 @@ void main() {
       findsOneWidget,
     );
     await tester.tap(
-      find.descendant(of: _voiceDialog, matching: find.text("I've taken it")),
+      find.descendant(of: _voiceDialog, matching: find.text('I’ve taken it')),
     );
     await tester.pumpAndSettle();
 
@@ -282,7 +282,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(database.deliveryWriteStarted, isTrue);
     await _tap(tester, 'Cancel – I’m fine');
-    await _tap(tester, "Yes, I'm fine");
+    await _tap(tester, 'Yes, I’m fine');
     expect(find.text('SOS sent'), findsOneWidget);
 
     database.allowDeliveryWrite.complete();
@@ -315,7 +315,7 @@ void main() {
     expect((await _activeAlert(database)).id, first.id);
 
     await _tap(tester, 'Cancel – I’m fine');
-    await _tap(tester, "Yes, I'm fine");
+    await _tap(tester, 'Yes, I’m fine');
     expect(
       find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
       findsOneWidget,
@@ -369,13 +369,13 @@ void main() {
       find.widgetWithText(GranPalActionButton, 'I need help'),
     );
     final ok = tester.widget<GranPalActionButton>(
-      find.widgetWithText(GranPalActionButton, "I'm OK"),
+      find.widgetWithText(GranPalActionButton, 'I’m OK'),
     );
     expect(help.style, ActionButtonStyle.emergency);
     expect(ok.style, ActionButtonStyle.secondary);
     expect(
       tester.getTopLeft(find.text('I need help')).dy,
-      lessThan(tester.getTopLeft(find.text("I'm OK")).dy),
+      lessThan(tester.getTopLeft(find.text('I’m OK')).dy),
     );
 
     await _tap(tester, 'I need help');
@@ -426,7 +426,7 @@ void main() {
     expect(label().style?.color, GranPalColors.statusDanger);
     await tester.pump(const Duration(seconds: 4));
     expect(find.text('1 second left'), findsOneWidget);
-    await _tap(tester, "I'm OK");
+    await _tap(tester, 'I’m OK');
   });
 
   testWidgets('SOS shows Keep holding and fits at 200% text', (tester) async {

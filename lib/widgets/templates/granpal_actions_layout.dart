@@ -12,6 +12,10 @@ import '../../theme/theme.dart';
 /// larger text, or less than 600 dp of height (small phone, landscape), fixed
 /// buttons would take half the screen, so the content and the buttons
 /// scroll together.
+///
+/// The on-screen keyboard does not count towards the height: opening it
+/// must not switch the layout, because switching rebuilds the form and the
+/// text field would lose focus (the keyboard closed again at once on C7a).
 class GranPalActionsLayout extends StatelessWidget {
   const GranPalActionsLayout({
     super.key,
@@ -57,12 +61,19 @@ class GranPalActionsLayout extends StatelessWidget {
     const body = 16.0;
     final scale = MediaQuery.textScalerOf(context).scale(body) / body;
     return LayoutBuilder(
-      builder: (context, constraints) => _build(
-        scrollTogether:
-            !fixActions ||
-            scale > fixedActionsMaxScale ||
-            constraints.maxHeight < fixedActionsMinHeight,
-      ),
+      builder: (context, constraints) {
+        // The Scaffold shrinks the body by the keyboard's height and hides
+        // that height from the body's MediaQuery, so read it from the
+        // window. The body's new size rebuilds this builder.
+        final view = View.of(context);
+        final keyboard = view.viewInsets.bottom / view.devicePixelRatio;
+        return _build(
+          scrollTogether:
+              !fixActions ||
+              scale > fixedActionsMaxScale ||
+              constraints.maxHeight + keyboard < fixedActionsMinHeight,
+        );
+      },
     );
   }
 
@@ -127,12 +138,13 @@ class GranPalActionsLayout extends StatelessWidget {
       ],
     );
 
-    if (scrollTogether) return scrolling;
+    // The same widget tree in both cases, so a switch (for example on
+    // rotating the phone) keeps the scroll position and the focused field.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(child: scrolling),
-        actionsBlock,
+        if (!scrollTogether) actionsBlock,
       ],
     );
   }

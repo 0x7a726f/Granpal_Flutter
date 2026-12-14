@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ (dark mode on). The system start-up screen shows the
+         GranPal icon on the app background. The window behind it is plain,
+         so the picture is not shown a second time before the first frame. -->
+    <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowSplashScreenBackground">@color/granpal_background</item>
+        <item name="android:windowBackground">@color/granpal_background</item>
+    </style>
+    <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowBackground">@color/granpal_background</item>
+    </style>
+</resources>

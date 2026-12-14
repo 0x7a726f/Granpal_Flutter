@@ -28,7 +28,7 @@ class FallCheckScreen extends StatefulWidget {
 
 class _FallCheckScreenState extends State<FallCheckScreen> {
   static const _voiceChoices = [
-    (label: "I'm OK", value: FallResponse.okay),
+    (label: 'I’m OK', value: FallResponse.okay),
     (label: 'Help', value: FallResponse.help),
   ];
 
@@ -139,7 +139,7 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
                 onPressed: () => _finish(FallResponse.help),
               ),
               GranPalActionButton(
-                label: "I'm OK",
+                label: 'I’m OK',
                 style: ActionButtonStyle.secondary,
                 size: ActionButtonSize.large,
                 onPressed: () => _finish(FallResponse.okay),

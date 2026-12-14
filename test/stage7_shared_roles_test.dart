@@ -53,7 +53,7 @@ void main() {
     expect(find.text('Take now'), findsOneWidget);
     expect(find.text('1 tablet · ${calcium.formattedTime}'), findsOneWidget);
     expect(find.byType(BackButton), findsNothing);
-    final confirm = find.widgetWithText(GranPalActionButton, "I've taken it");
+    final confirm = find.widgetWithText(GranPalActionButton, 'I’ve taken it');
     expect(
       tester.getSize(confirm).height,
       greaterThanOrEqualTo(GranPalSizes.buttonLarge),
@@ -78,7 +78,7 @@ void main() {
 
     await chooseDemoAction(tester, 'Trigger medication reminder');
     await tapText(tester, 'Calcium');
-    await tapText(tester, "I've taken it");
+    await tapText(tester, 'I’ve taken it');
     expect(
       find.textContaining(RegExp(r'^Good (morning|afternoon|evening)!$')),
       findsOneWidget,
@@ -120,7 +120,7 @@ void main() {
       expect(morning.todayStatus, MedicationStatus.upcoming);
       expect(morning.todayConfirmedAt, isNull);
 
-      await tapText(tester, "I've taken it");
+      await tapText(tester, 'I’ve taken it');
       final history = await db.getDoseConfirmations();
       expect(history.first.medicationId, 'med_vitamin_d');
       expect(history.first.recordedAt, now);
