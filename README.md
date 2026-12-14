@@ -5,6 +5,8 @@
 
 ## One-phone medication demo
 
+On the welcome screen (S0), tap **Read this screen aloud** to hear the role choices spoken through Android text-to-speech (tap again to stop; the web preview skips speech silently).
+
 Long-press the app bar title to open **Demo Controls**. Choose **Switch role (keep data)** to switch between caregiver and elder on the same phone.
 
 1. As caregiver, open **Medications**, choose **Add medication**, and save.
@@ -18,7 +20,7 @@ A **Weekly** medication repeats on the weekday it was added. Its card reads "1 t
 ## Elder safety demo
 
 1. As Grandpa, hold **SOS** for two seconds. The circle darkens and says **Keep holding**; a short tap or early release leaves you on the elder home. A screen reader or keyboard opens a confirmation instead ("Send SOS to Maria and Nikos?").
-2. To test a fall, long-press **GranPal**, then choose **Trigger fall**. Tap **I'm OK** to return home, tap **I need help**, or let the 20-second countdown run out (it turns red for the last 5 seconds) to open **SOS sent**. Tap the **Listening…** bar to answer by simulated voice.
+2. To test a fall, long-press **GranPal**, then choose **Trigger fall**. GranPal speaks the fall check aloud when **Grandpa's settings → Voice prompts** is on (the same setting controls spoken medication reminders on E4). Tap **I'm OK** to return home, tap **I need help**, or let the 20-second countdown run out (it turns red for the last 5 seconds) to open **SOS sent**. Tap the **Listening…** bar to answer by simulated voice.
 3. On **SOS sent**, Maria and Nikos go from **Sending** to **Delivered** to **Seen**, and the last shared location is shown. **Call 112 (simulation)** opens the call simulation screen (**End call** returns). **Call Maria** opens the Android dialer.
 4. Choose **Cancel – I'm fine**, then **No, keep the alert** to leave it active or **Yes, I'm fine** to save it as a false alarm and return home.
 
@@ -149,7 +151,6 @@ flutter build apk --release
 - **Early doses.** A dose that is not due yet opens E4 as **Your next medication** / **Not due yet** with **Remind me at 14:00**, so Grandpa can confirm it early without the dose showing Pending before its time. Figma has only the due state.
 - **Dose cards on C1 and C3.** Every card shows the dose and frequency ("1 tablet · Daily") with today's status in a Status Badge below. Figma shows the status as text, and the dose and frequency only on a newly added card.
 - **Weekly day.** A Weekly card names its day ("Weekly on Thursday"). Figma has no Weekly example.
-- **Read this screen aloud on S0.** Shown but disabled until text-to-speech is added in Stage 10.
 - **Buttons at large font sizes.** At Android font sizes above 130 %, or on screens less than 600 dp tall, the bottom buttons of S0, E2, E4, E5 and the call screen scroll with the content instead of staying fixed. Fixed buttons would cover half the screen. E1 always scrolls as one page, so extra buttons (such as **View active SOS**) never hide the SOS circle. When everything fits, all screens look as in Figma.
 - **Real map instead of Figma's drawing.** C1, C2 and C5 show a real OpenStreetMap map (package `flutter_map`, no account or API key), as Figma's Map Card note planned for this phase. The sizes, the green dot and the footer follow Figma. Only the C2 map moves, so the other pages still scroll normally, and C2 adds a **Centre on the location** button that Figma does not have. Street names come from OpenStreetMap, so in Athens they are in Greek. The map shows "© OpenStreetMap contributors", as OpenStreetMap's licence requires; this credit is 11 sp, smaller than our 14 sp caption, so it does not cover the map. It is underlined and opens OpenStreetMap's copyright and licence page in the browser, as their attribution guidelines ask. The Location tab's map loads only once the tab is opened, so no map tiles are downloaded for a map nobody sees. With no shared location, Figma's drawn map is shown.
 - **C2 map height.** The C2 map is Figma's 464 dp when it fits. When the red alert card is above it, the map gets shorter so **Get directions** stays on screen; dragging on a map moves the map, so a page that scrolls past a big map is hard to use. Above 130 % text, C2 scrolls instead and uses Figma's Medium 216 dp map.

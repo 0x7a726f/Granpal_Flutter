@@ -210,7 +210,10 @@ class _GranPalAppState extends State<GranPalApp> {
       if (checkForFall) {
         final response = await navigator.push<FallResponse>(
           MaterialPageRoute(
-            builder: (_) => FallCheckScreen(alertRecipients: _alertRecipients),
+            builder: (_) => FallCheckScreen(
+              alertRecipients: _alertRecipients,
+              voicePromptsEnabled: _repository.settings.voicePromptsEnabled,
+            ),
           ),
         );
         if (!context.mounted || response == null) return;
@@ -278,6 +281,7 @@ class _GranPalAppState extends State<GranPalApp> {
         builder: (_) => MedicationReminderScreen(
           medication: medication,
           isDue: due,
+          voicePromptsEnabled: _repository.settings.voicePromptsEnabled,
           onConfirm: () => _repository.confirmDose(medication.id),
           onLater: due
               ? () => _repository.snoozeMedication(medication.id)

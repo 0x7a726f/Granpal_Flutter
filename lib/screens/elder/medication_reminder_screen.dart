@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/models/medication.dart';
+import '../../services/text_to_speech.dart';
 import '../../widgets/organisms/elder_medication_reminder.dart';
 import '../../widgets/organisms/granpal_action_dialog.dart';
 import '../../widgets/organisms/granpal_top_app_bar.dart';
@@ -13,12 +16,24 @@ class MedicationReminderScreen extends StatefulWidget {
     required this.onConfirm,
     required this.onLater,
     this.isDue = true,
+    this.voicePromptsEnabled = true,
   });
+
+  /// Spoken reminder read aloud when C8 **Voice prompts** is enabled.
+  static String spokenPrompt(Medication medication, {required bool isDue}) =>
+      isDue
+      ? 'It’s time for your medication. ${medication.name}, '
+            '${medication.dosage}. Say I’ve taken it or Later.'
+      : 'Your next medication is ${medication.name}, '
+            '${medication.dosage}, at ${medication.formattedTime}.';
 
   final Medication medication;
 
   /// False when Grandpa opens a dose before its time (early confirmation).
   final bool isDue;
+
+  /// Mirrors Grandpa's C8 **Voice prompts** preference.
+  final bool voicePromptsEnabled;
   final Future<void> Function() onConfirm;
   final Future<void> Function() onLater;
 
@@ -31,7 +46,30 @@ class _MedicationReminderScreenState extends State<MedicationReminderScreen> {
   bool _isSaving = false;
   String? _errorText;
 
+  @override
+  void initState() {
+    super.initState();
+    if (widget.voicePromptsEnabled) {
+      unawaited(
+        TextToSpeech.speak(
+          MedicationReminderScreen.spokenPrompt(
+            widget.medication,
+            isDue: widget.isDue,
+          ),
+          owner: this,
+        ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(TextToSpeech.stop(owner: this));
+    super.dispose();
+  }
+
   Future<void> _openVoiceReply() async {
+    unawaited(TextToSpeech.stop(owner: this));
     final response = await showDialog<bool>(
       context: context,
       builder: (_) => const GranPalVoiceReplyDialog(
@@ -48,6 +86,7 @@ class _MedicationReminderScreenState extends State<MedicationReminderScreen> {
 
   Future<void> _save(Future<void> Function() action) async {
     if (_isSaving || ModalRoute.isCurrentOf(context) != true) return;
+    unawaited(TextToSpeech.stop(owner: this));
     setState(() {
       _isSaving = true;
       _errorText = null;
