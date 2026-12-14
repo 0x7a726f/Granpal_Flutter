@@ -216,7 +216,7 @@ void main() {
         await _chooseDemoAction(tester, 'Switch role (keep data)');
         await _tap(tester, AppRole.elder.label);
         await _tap(tester, 'Open reminder');
-        await _tap(tester, "I've taken it");
+        await _tap(tester, 'I’ve taken it');
 
         await _chooseDemoAction(tester, 'Switch role (keep data)');
         await _tap(tester, AppRole.caregiver.label);
