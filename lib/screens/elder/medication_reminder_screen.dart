@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/models/medication.dart';
 import '../../services/text_to_speech.dart';
+import '../../services/vibration.dart';
 import '../../widgets/organisms/elder_medication_reminder.dart';
 import '../../widgets/organisms/granpal_action_dialog.dart';
 import '../../widgets/organisms/granpal_top_app_bar.dart';
@@ -17,6 +18,7 @@ class MedicationReminderScreen extends StatefulWidget {
     required this.onLater,
     this.isDue = true,
     this.voicePromptsEnabled = true,
+    this.vibrationEnabled = true,
   });
 
   /// Spoken reminder read aloud when C8 **Voice prompts** is enabled.
@@ -34,6 +36,9 @@ class MedicationReminderScreen extends StatefulWidget {
 
   /// Mirrors Grandpa's C8 **Voice prompts** preference.
   final bool voicePromptsEnabled;
+
+  /// Mirrors Grandpa's C8 **Vibration** preference.
+  final bool vibrationEnabled;
   final Future<void> Function() onConfirm;
   final Future<void> Function() onLater;
 
@@ -60,11 +65,20 @@ class _MedicationReminderScreenState extends State<MedicationReminderScreen> {
         ),
       );
     }
+    if (widget.vibrationEnabled) {
+      unawaited(
+        GranPalVibration.vibrate(
+          VibrationPattern.medicationReminder,
+          owner: this,
+        ),
+      );
+    }
   }
 
   @override
   void dispose() {
     unawaited(TextToSpeech.stop(owner: this));
+    unawaited(GranPalVibration.cancel(owner: this));
     super.dispose();
   }
 
@@ -87,6 +101,7 @@ class _MedicationReminderScreenState extends State<MedicationReminderScreen> {
   Future<void> _save(Future<void> Function() action) async {
     if (_isSaving || ModalRoute.isCurrentOf(context) != true) return;
     unawaited(TextToSpeech.stop(owner: this));
+    unawaited(GranPalVibration.cancel(owner: this));
     setState(() {
       _isSaving = true;
       _errorText = null;

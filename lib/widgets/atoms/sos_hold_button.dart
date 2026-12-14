@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/seed/granpal_seed_data.dart';
+import '../../services/vibration.dart';
 import '../../theme/theme.dart';
 
 /// Requires a continuous hold for touch input. Accessible activation opens a
@@ -11,10 +14,14 @@ class SosHoldButton extends StatefulWidget {
     super.key,
     required this.onHeld,
     required this.onAccessibleActivate,
+    this.vibrationEnabled = true,
   });
 
   final VoidCallback onHeld;
   final VoidCallback onAccessibleActivate;
+
+  /// Mirrors Grandpa's C8 **Vibration** preference.
+  final bool vibrationEnabled;
 
   @override
   State<SosHoldButton> createState() => _SosHoldButtonState();
@@ -36,9 +43,17 @@ class _SosHoldButtonState extends State<SosHoldButton>
   void _start(LongPressDownDetails details) {
     setState(() => _holding = true);
     _progress.forward(from: 0);
+    if (widget.vibrationEnabled) {
+      unawaited(
+        GranPalVibration.vibrate(VibrationPattern.sosHold, owner: this),
+      );
+    }
   }
 
   void _cancel() {
+    if (_holding) {
+      unawaited(GranPalVibration.cancel(owner: this));
+    }
     if (mounted) setState(() => _holding = false);
     _progress.reset();
   }
@@ -51,6 +66,7 @@ class _SosHoldButtonState extends State<SosHoldButton>
 
   @override
   void dispose() {
+    unawaited(GranPalVibration.cancel(owner: this));
     _progress.dispose();
     super.dispose();
   }

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/seed/granpal_seed_data.dart';
 import '../../services/text_to_speech.dart';
+import '../../services/vibration.dart';
 import '../../theme/theme.dart';
 import '../../widgets/atoms/granpal_action_button.dart';
 import '../../widgets/atoms/granpal_status_icon.dart';
@@ -22,6 +23,7 @@ class FallCheckScreen extends StatefulWidget {
     super.key,
     this.alertRecipients,
     this.voicePromptsEnabled = true,
+    this.vibrationEnabled = true,
   });
 
   /// Spoken safety check prompt used when C8 **Voice prompts** is enabled.
@@ -35,6 +37,9 @@ class FallCheckScreen extends StatefulWidget {
 
   /// Mirrors Grandpa's C8 **Voice prompts** preference.
   final bool voicePromptsEnabled;
+
+  /// Mirrors Grandpa's C8 **Vibration** preference.
+  final bool vibrationEnabled;
 
   @override
   State<FallCheckScreen> createState() => _FallCheckScreenState();
@@ -62,6 +67,11 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
         ),
       );
     }
+    if (widget.vibrationEnabled) {
+      unawaited(
+        GranPalVibration.vibrate(VibrationPattern.fallCheck, owner: this),
+      );
+    }
     _countdown = Timer.periodic(const Duration(seconds: 1), (timer) {
       final remaining =
           GranPalDemoConstants.fallCheckCountdown.inSeconds - timer.tick;
@@ -69,6 +79,15 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
         _finish(FallResponse.timedOut);
       } else {
         setState(() => _secondsRemaining = remaining);
+        if (remaining == GranPalCountdown.urgentFrom &&
+            widget.vibrationEnabled) {
+          unawaited(
+            GranPalVibration.vibrate(
+              VibrationPattern.fallCheckUrgent,
+              owner: this,
+            ),
+          );
+        }
       }
     });
   }
@@ -77,6 +96,7 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
   void dispose() {
     _countdown.cancel();
     unawaited(TextToSpeech.stop(owner: this));
+    unawaited(GranPalVibration.cancel(owner: this));
     super.dispose();
   }
 
@@ -85,6 +105,7 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
     _finished = true;
     _countdown.cancel();
     unawaited(TextToSpeech.stop(owner: this));
+    unawaited(GranPalVibration.cancel(owner: this));
     final navigator = Navigator.of(context);
     final voiceReply = _voiceReply;
     if (voiceReply != null && voiceReply.isActive) {

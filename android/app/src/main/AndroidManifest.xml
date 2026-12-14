@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- OpenStreetMap tiles for the caregiver Map Card (C1, C2, C5). -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Distinct vibration patterns for fall checks, reminders, and SOS hold. -->
+    <uses-permission android:name="android.permission.VIBRATE"/>
     <application
         android:label="GranPal"
         android:name="${applicationName}"

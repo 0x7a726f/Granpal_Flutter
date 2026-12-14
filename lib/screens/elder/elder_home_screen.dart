@@ -120,6 +120,7 @@ class ElderHomeScreen extends StatelessWidget {
           middle: SosHoldButton(
             onHeld: onStartSos,
             onAccessibleActivate: () => _confirmSos(context),
+            vibrationEnabled: repository.settings.vibrationEnabled,
           ),
           actions: [
             if (repository.activeEmergencyAlert != null)

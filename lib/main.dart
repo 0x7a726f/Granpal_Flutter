@@ -213,6 +213,7 @@ class _GranPalAppState extends State<GranPalApp> {
             builder: (_) => FallCheckScreen(
               alertRecipients: _alertRecipients,
               voicePromptsEnabled: _repository.settings.voicePromptsEnabled,
+              vibrationEnabled: _repository.settings.vibrationEnabled,
             ),
           ),
         );
@@ -282,6 +283,7 @@ class _GranPalAppState extends State<GranPalApp> {
           medication: medication,
           isDue: due,
           voicePromptsEnabled: _repository.settings.voicePromptsEnabled,
+          vibrationEnabled: _repository.settings.vibrationEnabled,
           onConfirm: () => _repository.confirmDose(medication.id),
           onLater: due
               ? () => _repository.snoozeMedication(medication.id)
