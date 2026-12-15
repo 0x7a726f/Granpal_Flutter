@@ -1,10 +1,19 @@
 package com.granpal.app
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Address
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
+import android.os.Looper
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -16,10 +25,17 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private var ttsChannel: MethodChannel? = null
     private var vibrationChannel: MethodChannel? = null
+    private var locationChannel: MethodChannel? = null
+    private var locationListener: LocationListener? = null
+    private var pendingLocationPermissionResult: MethodChannel.Result? = null
+    private var geocodeExecutor: ExecutorService? = null
+    private var geocodeGeneration = 0
     private var textToSpeech: TextToSpeech? = null
     private var ttsReady = false
     private var ttsInitializing = false
@@ -148,6 +164,241 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        // Reads GPS location through Android's LocationManager and labels places with Geocoder.
+        locationChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "granpal/location",
+        ).also {
+            it.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "start" -> {
+                        val args = call.arguments as? Map<*, *>
+                        val requestPermission = args?.get("requestPermission") as? Boolean ?: false
+                        startLocationUpdates(requestPermission, result)
+                    }
+                    "stop" -> {
+                        stopLocationUpdates()
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+    }
+
+    private fun hasLocationPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun startLocationUpdates(
+        requestPermission: Boolean,
+        result: MethodChannel.Result,
+    ) {
+        if (hasLocationPermission()) {
+            result.success(registerLocationProviders())
+            return
+        }
+        if (!requestPermission) {
+            result.success(false)
+            return
+        }
+        pendingLocationPermissionResult?.success(false)
+        pendingLocationPermissionResult = result
+        requestPermissions(
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+            ),
+            LOCATION_PERMISSION_REQUEST_CODE,
+        )
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        if (requestCode == LOCATION_PERMISSION_REQUEST_CODE) {
+            val callback = pendingLocationPermissionResult
+            pendingLocationPermissionResult = null
+            val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED } ||
+                hasLocationPermission()
+            if (granted) {
+                callback?.success(registerLocationProviders())
+            } else {
+                Log.d(LOCATION_TAG, "location permission denied")
+                callback?.success(false)
+            }
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun registerLocationProviders(): Boolean {
+        if (!hasLocationPermission()) return false
+        val manager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            ?: return false
+        if (locationListener != null) return true
+
+        val listener = LocationListener { location ->
+            handleLocationFix(location)
+        }
+
+        val providers = buildList {
+            add(LocationManager.GPS_PROVIDER)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(LocationManager.FUSED_PROVIDER)
+            }
+            add(LocationManager.NETWORK_PROVIDER)
+        }
+
+        var registeredAny = false
+        for (provider in providers) {
+            try {
+                if (manager.allProviders.contains(provider)) {
+                    manager.requestLocationUpdates(
+                        provider,
+                        LOCATION_MIN_TIME_MS,
+                        LOCATION_MIN_DISTANCE_M,
+                        listener,
+                        Looper.getMainLooper(),
+                    )
+                    registeredAny = true
+                }
+            } catch (_: SecurityException) {
+                // Permission revoked mid-call.
+            } catch (_: IllegalArgumentException) {
+                // Provider unavailable on this image.
+            }
+        }
+
+        if (!registeredAny) return false
+        locationListener = listener
+        Log.d(LOCATION_TAG, "started location updates")
+
+        // Emit the most recent existing fix if one is already available on the device.
+        val bestLast = providers
+            .mapNotNull { provider ->
+                try {
+                    manager.getLastKnownLocation(provider)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            .maxByOrNull { it.time }
+        if (bestLast != null) {
+            handleLocationFix(bestLast)
+        }
+        return true
+    }
+
+    private fun stopLocationUpdates() {
+        pendingLocationPermissionResult?.success(false)
+        pendingLocationPermissionResult = null
+        geocodeGeneration++
+        val listener = locationListener ?: return
+        locationListener = null
+        val manager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        try {
+            manager?.removeUpdates(listener)
+        } catch (_: SecurityException) {
+            // Safe no-op if permission was revoked.
+        }
+        Log.d(LOCATION_TAG, "stopped location updates")
+    }
+
+    private fun handleLocationFix(location: Location) {
+        val lat = location.latitude
+        val lon = location.longitude
+        if (!lat.isFinite() || !lon.isFinite()) return
+        val generation = ++geocodeGeneration
+        val fallbackLabel = String.format(Locale.US, "%.4f, %.4f", lat, lon)
+        Log.d(LOCATION_TAG, "fix lat=$lat lon=$lon")
+
+        if (!Geocoder.isPresent()) {
+            deliverLocationFix(generation, lat, lon, fallbackLabel)
+            return
+        }
+
+        val geocoder = Geocoder(applicationContext, Locale.ENGLISH)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            try {
+                geocoder.getFromLocation(
+                    lat,
+                    lon,
+                    1,
+                    object : Geocoder.GeocodeListener {
+                        override fun onGeocode(addresses: MutableList<Address>) {
+                            val label = formatAddressLabel(addresses.firstOrNull()) ?: fallbackLabel
+                            deliverLocationFix(generation, lat, lon, label)
+                        }
+
+                        override fun onError(errorMessage: String?) {
+                            deliverLocationFix(generation, lat, lon, fallbackLabel)
+                        }
+                    },
+                )
+            } catch (_: Exception) {
+                deliverLocationFix(generation, lat, lon, fallbackLabel)
+            }
+        } else {
+            val executor = geocodeExecutor ?: Executors.newSingleThreadExecutor().also {
+                geocodeExecutor = it
+            }
+            executor.execute {
+                val label = try {
+                    @Suppress("DEPRECATION")
+                    val addresses = geocoder.getFromLocation(lat, lon, 1)
+                    formatAddressLabel(addresses?.firstOrNull()) ?: fallbackLabel
+                } catch (_: Exception) {
+                    fallbackLabel
+                }
+                deliverLocationFix(generation, lat, lon, label)
+            }
+        }
+    }
+
+    private fun deliverLocationFix(
+        generation: Int,
+        lat: Double,
+        lon: Double,
+        label: String,
+    ) {
+        runOnUiThread {
+            if (isDestroyed || locationListener == null || generation != geocodeGeneration) {
+                return@runOnUiThread
+            }
+            locationChannel?.invokeMethod(
+                "onLocation",
+                mapOf(
+                    "latitude" to lat,
+                    "longitude" to lon,
+                    "label" to label,
+                ),
+            )
+        }
+    }
+
+    private fun formatAddressLabel(address: Address?): String? {
+        if (address == null) return null
+        val parts = linkedSetOf<String>()
+        val primary = listOfNotNull(
+            address.thoroughfare?.trim(),
+            address.subLocality?.trim(),
+            address.featureName?.trim()?.takeUnless { it.all { ch -> ch.isDigit() || ch == '-' } },
+        ).firstOrNull { it.isNotEmpty() }
+        val secondary = listOfNotNull(
+            address.locality?.trim(),
+            address.adminArea?.trim(),
+            address.countryName?.trim(),
+        ).firstOrNull { it.isNotEmpty() }
+        if (primary != null) parts.add(primary)
+        if (secondary != null) parts.add(secondary)
+        if (parts.isNotEmpty()) return parts.joinToString(", ")
+        return address.getAddressLine(0)?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     private fun getSystemVibrator(): Vibrator? =
@@ -323,6 +574,11 @@ class MainActivity : FlutterActivity() {
         getSystemVibrator()?.cancel()
         vibrationChannel?.setMethodCallHandler(null)
         vibrationChannel = null
+        stopLocationUpdates()
+        geocodeExecutor?.shutdownNow()
+        geocodeExecutor = null
+        locationChannel?.setMethodCallHandler(null)
+        locationChannel = null
         super.onDestroy()
     }
 
@@ -334,5 +590,9 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val VIBRATION_TAG = "GranPalVibration"
+        private const val LOCATION_TAG = "GranPalLocation"
+        private const val LOCATION_PERMISSION_REQUEST_CODE = 1003
+        private const val LOCATION_MIN_TIME_MS = 5000L
+        private const val LOCATION_MIN_DISTANCE_M = 10f
     }
 }

@@ -15,6 +15,7 @@ import 'screens/elder/sos_sent_screen.dart';
 import 'screens/shared/demo_controls.dart';
 import 'screens/shared/contact_actions.dart';
 import 'screens/shared/role_selection_screen.dart';
+import 'services/elder_location_service.dart';
 import 'services/sos_delivery_simulator.dart';
 import 'theme/theme.dart';
 import 'widgets/organisms/granpal_action_dialog.dart';
@@ -50,6 +51,12 @@ class _GranPalAppState extends State<GranPalApp> {
   Timer? _clockTimer;
   DateTime? _lastClockTick;
   bool _safetyFlowOpen = false;
+  bool _appPaused = false;
+  bool _locationTrackingActive = false;
+  AppRole? _locationTrackingRole;
+  AppRole? _locationAttemptedRole;
+  bool _locationPermissionRequested = false;
+  (double, double)? _lastRawLocationFix;
 
   @override
   void initState() {
@@ -60,8 +67,11 @@ class _GranPalAppState extends State<GranPalApp> {
       widget.database ?? InMemoryGranPalDatabase(),
       clock: _clock,
     );
+    _repository.addListener(_syncLocationTracking);
     _deliveries = SosDeliverySimulator(_repository);
-    _loaded = _repository.initialize();
+    _loaded = _repository.initialize().then((_) {
+      if (mounted) _syncLocationTracking();
+    });
     _lifecycle = AppLifecycleListener(
       onResume: _onAppResumed,
       onPause: _onAppPaused,
@@ -73,6 +83,8 @@ class _GranPalAppState extends State<GranPalApp> {
   void dispose() {
     _clockTimer?.cancel();
     _lifecycle.dispose();
+    _repository.removeListener(_syncLocationTracking);
+    unawaited(_stopLocationTracking());
     _deliveries.dispose();
     _repository.dispose();
     super.dispose();
@@ -108,14 +120,119 @@ class _GranPalAppState extends State<GranPalApp> {
   }
 
   void _onAppPaused() {
+    _appPaused = true;
     _clockTimer?.cancel();
     _clockTimer = null;
+    unawaited(_stopLocationTracking());
   }
 
   void _onAppResumed() {
+    _appPaused = false;
+    _locationAttemptedRole = null;
     _lastClockTick = _clock();
     unawaited(_refreshForClock());
     _scheduleClockTick();
+    _syncLocationTracking();
+  }
+
+  void _syncLocationTracking() {
+    if (!mounted || !_repository.isLoaded) return;
+    final role = _repository.selectedRole;
+    final sharing = _repository.activeElder.isLocationSharingEnabled;
+    if (_appPaused || role == null || !sharing) {
+      if (role == null) {
+        _locationPermissionRequested = false;
+        _lastRawLocationFix = null;
+      }
+      _locationAttemptedRole = null;
+      unawaited(_stopLocationTracking());
+      return;
+    }
+
+    if (_locationTrackingActive && _locationTrackingRole == role) return;
+    if (_locationAttemptedRole == role) return;
+
+    final requestPermission =
+        role == AppRole.elder && !_locationPermissionRequested;
+    if (role == AppRole.elder) {
+      _locationPermissionRequested = true;
+    }
+    _locationAttemptedRole = role;
+    if (_locationTrackingActive && !requestPermission) {
+      _locationTrackingRole = role;
+      return;
+    }
+    unawaited(_startLocationTracking(role, requestPermission));
+  }
+
+  Future<void> _startLocationTracking(
+    AppRole role,
+    bool requestPermission,
+  ) async {
+    final started = await ElderLocationService.start(
+      requestPermission: requestPermission,
+      onLocation: _handleLocationFix,
+    );
+    if (!mounted) {
+      if (started) unawaited(ElderLocationService.stop());
+      return;
+    }
+    if (_appPaused ||
+        _repository.selectedRole != role ||
+        !_repository.activeElder.isLocationSharingEnabled) {
+      if (started) unawaited(ElderLocationService.stop());
+      _locationTrackingActive = false;
+      _locationTrackingRole = null;
+      return;
+    }
+    _locationTrackingActive = started;
+    _locationTrackingRole = started ? role : null;
+  }
+
+  Future<void> _stopLocationTracking() async {
+    final wasActive = _locationTrackingActive || _locationTrackingRole != null;
+    _locationTrackingActive = false;
+    _locationTrackingRole = null;
+    if (wasActive) {
+      await ElderLocationService.stop();
+    }
+  }
+
+  void _handleLocationFix(ElderLocationFix fix) {
+    if (!mounted || _appPaused || !_repository.isLoaded) return;
+    final role = _repository.selectedRole;
+    if (role == null || !_repository.activeElder.isLocationSharingEnabled) {
+      return;
+    }
+    final coords = (fix.latitude, fix.longitude);
+    if (role == AppRole.caregiver && _lastRawLocationFix == null) {
+      // Opening Caregiver directly keeps seeded Athens demo data until the
+      // coordinates actually move (for example in the emulator Location panel).
+      _lastRawLocationFix = coords;
+      return;
+    }
+    if (_lastRawLocationFix == coords) return;
+    _lastRawLocationFix = coords;
+    unawaited(
+      _saveElderLocation(
+        LocationSnapshot(
+          label: fix.label,
+          latitude: fix.latitude,
+          longitude: fix.longitude,
+          updatedAt: _clock(),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _saveElderLocation(LocationSnapshot snapshot) async {
+    try {
+      await _repository.updateActiveElderLocation(snapshot);
+    } on Exception catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(exception: error, stack: stack, library: 'GranPal'),
+      );
+    }
   }
 
   Future<void> _refreshForClock() async {
