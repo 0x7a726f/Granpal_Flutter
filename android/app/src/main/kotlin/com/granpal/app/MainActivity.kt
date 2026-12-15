@@ -6,6 +6,10 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.location.Address
 import android.location.Geocoder
 import android.location.Location
@@ -14,6 +18,7 @@ import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -27,12 +32,17 @@ import io.flutter.plugin.common.MethodChannel
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import kotlin.math.sqrt
 
 class MainActivity : FlutterActivity() {
     private var ttsChannel: MethodChannel? = null
     private var vibrationChannel: MethodChannel? = null
     private var locationChannel: MethodChannel? = null
     private var locationListener: LocationListener? = null
+    private var accelerometerChannel: MethodChannel? = null
+    private var accelerometerListener: SensorEventListener? = null
+    @Volatile
+    private var lastAccelerometerSentMs = 0L
     private var pendingLocationPermissionResult: MethodChannel.Result? = null
     private var geocodeExecutor: ExecutorService? = null
     private var geocodeGeneration = 0
@@ -186,6 +196,111 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        // Streams accelerometer samples for on-device fall detection in elder mode.
+        accelerometerChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "granpal/accelerometer",
+        ).also {
+            it.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "start" -> result.success(startAccelerometer())
+                    "stop" -> {
+                        stopAccelerometer()
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+    }
+
+    private fun startAccelerometer(): Boolean {
+        if (accelerometerListener != null) return true
+        val manager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            ?: return false
+        val sensor = manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            ?: return false
+        lastAccelerometerSentMs = 0L
+
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent?) {
+                if (event == null || event.values.size < 3) return
+                val x = event.values[0].toDouble()
+                val y = event.values[1].toDouble()
+                val z = event.values[2].toDouble()
+                if (!x.isFinite() || !y.isFinite() || !z.isFinite()) return
+
+                val tsMs = SystemClock.elapsedRealtime()
+                val magnitude = sqrt(x * x + y * y + z * z)
+                val isSpike = magnitude >= ACCELEROMETER_SPIKE_THRESHOLD
+                val prevSentMs = lastAccelerometerSentMs
+                if (!isSpike &&
+                    prevSentMs > 0L &&
+                    tsMs - prevSentMs < ACCELEROMETER_THROTTLE_MS
+                ) {
+                    return
+                }
+                lastAccelerometerSentMs = tsMs
+                if (isSpike) {
+                    Log.d(
+                        ACCELEROMETER_TAG,
+                        String.format(
+                            Locale.US,
+                            "spike mag=%.2f (x=%.2f, y=%.2f, z=%.2f) ts=%d",
+                            magnitude,
+                            x,
+                            y,
+                            z,
+                            tsMs,
+                        ),
+                    )
+                }
+
+                val self = this
+                runOnUiThread {
+                    if (isDestroyed || accelerometerListener !== self) return@runOnUiThread
+                    accelerometerChannel?.invokeMethod(
+                        "onSample",
+                        mapOf(
+                            "x" to x,
+                            "y" to y,
+                            "z" to z,
+                            "timestampMs" to tsMs,
+                        ),
+                    )
+                }
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+        }
+
+        accelerometerListener = listener
+        val registered = try {
+            manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+        } catch (_: Exception) {
+            false
+        }
+        if (!registered) {
+            accelerometerListener = null
+            Log.d(ACCELEROMETER_TAG, "failed to register accelerometer listener")
+            return false
+        }
+
+        Log.d(ACCELEROMETER_TAG, "registered accelerometer listener (${sensor.name})")
+        return true
+    }
+
+    private fun stopAccelerometer() {
+        lastAccelerometerSentMs = 0L
+        val listener = accelerometerListener ?: return
+        accelerometerListener = null
+        val manager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        try {
+            manager?.unregisterListener(listener)
+        } catch (_: Exception) {
+            // Safe no-op if sensor manager is unavailable.
+        }
+        Log.d(ACCELEROMETER_TAG, "unregistered accelerometer listener")
     }
 
     private fun hasLocationPermission(): Boolean =
@@ -587,6 +702,9 @@ class MainActivity : FlutterActivity() {
         geocodeExecutor = null
         locationChannel?.setMethodCallHandler(null)
         locationChannel = null
+        stopAccelerometer()
+        accelerometerChannel?.setMethodCallHandler(null)
+        accelerometerChannel = null
         super.onDestroy()
     }
 
@@ -599,6 +717,9 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val VIBRATION_TAG = "GranPalVibration"
         private const val LOCATION_TAG = "GranPalLocation"
+        private const val ACCELEROMETER_TAG = "GranPalAccelerometer"
+        private const val ACCELEROMETER_THROTTLE_MS = 45L
+        private const val ACCELEROMETER_SPIKE_THRESHOLD = 18.0
         private const val LOCATION_PERMISSION_REQUEST_CODE = 1003
         private const val LOCATION_MIN_TIME_MS = 5000L
         private const val LOCATION_MIN_DISTANCE_M = 10f
