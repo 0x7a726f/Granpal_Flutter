@@ -173,6 +173,99 @@ void main() {
     });
   });
 
+  group('Missed doses on the first open of a new day (review fix)', () {
+    test('opening after several days, past a dose time + 60 min, logs a C10 alert for each late dose', () async {
+      final db = InMemoryGranPalDatabase();
+      // Last used on Friday 11 Dec in the evening.
+      final first = GranPalRepository(
+        db,
+        clock: () => DateTime(2026, 12, 11, 21, 0),
+      );
+      await first.initialize();
+      first.dispose();
+
+      // Next opened on Tuesday 15 Dec at 15:30: 08:00 and 14:00 are over
+      // 60 minutes late, 20:00 is still to come.
+      final reopened = GranPalRepository(
+        db,
+        clock: () => DateTime(2026, 12, 15, 15, 30),
+      );
+      addTearDown(reopened.dispose);
+      await reopened.initialize();
+
+      MedicationStatus status(String id) =>
+          reopened.activeMedications.singleWhere((m) => m.id == id).todayStatus;
+      expect(status('med_morning'), MedicationStatus.missed);
+      expect(status('med_vitamin_d'), MedicationStatus.missed);
+      expect(status('med_evening'), MedicationStatus.upcoming);
+
+      final missedAlertIds = reopened.activeElderAlerts
+          .where((alert) => alert.type == AlertType.missedMedication)
+          .map((alert) => alert.id)
+          .toSet();
+      expect(
+        missedAlertIds,
+        containsAll(<String>[
+          'alert_missed_med_morning_20261215',
+          'alert_missed_med_vitamin_d_20261215',
+        ]),
+      );
+      expect(
+        missedAlertIds.contains('alert_missed_med_evening_20261215'),
+        isFalse,
+      );
+
+      // Opening again the same day does not add the alerts twice.
+      final again = GranPalRepository(
+        db,
+        clock: () => DateTime(2026, 12, 15, 15, 45),
+      );
+      addTearDown(again.dispose);
+      await again.initialize();
+      expect(
+        again.activeElderAlerts
+            .where((alert) => alert.type == AlertType.missedMedication)
+            .length,
+        reopened.activeElderAlerts
+            .where((alert) => alert.type == AlertType.missedMedication)
+            .length,
+      );
+    });
+
+    test('with the C9 "Missed medication" switch off, the dose is still Missed but no alert is made', () async {
+      final db = InMemoryGranPalDatabase();
+      final first = GranPalRepository(
+        db,
+        clock: () => DateTime(2026, 12, 11, 21, 0),
+      );
+      await first.initialize();
+      await first.updateNotificationSettings(
+        missedMedicationAlertsEnabled: false,
+      );
+      first.dispose();
+
+      final reopened = GranPalRepository(
+        db,
+        clock: () => DateTime(2026, 12, 15, 10, 0),
+      );
+      addTearDown(reopened.dispose);
+      await reopened.initialize();
+
+      expect(
+        reopened.activeMedications
+            .singleWhere((m) => m.id == 'med_morning')
+            .todayStatus,
+        MedicationStatus.missed,
+      );
+      expect(
+        reopened.activeElderAlerts.any(
+          (alert) => alert.id == 'alert_missed_med_morning_20261215',
+        ),
+        isFalse,
+      );
+    });
+  });
+
   group('Missed doses UI and Demo Controls (Stage 10A)', () {
     testWidgets(
       'crossing 60 minutes while C3 is open flips the card to Missed and records a C10 alert',

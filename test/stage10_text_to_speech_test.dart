@@ -16,12 +16,16 @@ class _TtsCall {
   final String? text;
 }
 
-class _FakeTtsChannel {
-  _FakeTtsChannel(this.messenger, {this.acceptSpeak = true});
+class _FakeTtsEngine implements SpeechEngine {
+  _FakeTtsEngine({this.acceptSpeak = true, this.throwOnSpeak = false});
 
-  final TestDefaultBinaryMessenger messenger;
   final bool acceptSpeak;
+  final bool throwOnSpeak;
   final List<_TtsCall> calls = [];
+  SpeechEngine? _previous;
+
+  @override
+  void Function(String id)? onDone;
 
   List<_TtsCall> get speaks =>
       calls.where((call) => call.method == 'speak').toList();
@@ -30,40 +34,30 @@ class _FakeTtsChannel {
       calls.where((call) => call.method == 'stop').toList();
 
   void install() {
-    messenger.setMockMethodCallHandler(TextToSpeech.channel, (call) async {
-      switch (call.method) {
-        case 'speak':
-          final args = Map<Object?, Object?>.from(call.arguments as Map);
-          calls.add(
-            _TtsCall(
-              'speak',
-              id: args['id'] as String?,
-              text: args['text'] as String?,
-            ),
-          );
-          return acceptSpeak;
-        case 'stop':
-          calls.add(const _TtsCall('stop'));
-          return null;
-        default:
-          return null;
-      }
-    });
+    _previous = TextToSpeech.engine;
+    TextToSpeech.engine = this;
+  }
+
+  @override
+  Future<bool> speak(String id, String text) async {
+    // Like flutter_tts on the web preview: the plugin is missing.
+    if (throwOnSpeak) throw MissingPluginException();
+    calls.add(_TtsCall('speak', id: id, text: text));
+    return acceptSpeak;
+  }
+
+  @override
+  Future<void> stop() async {
+    calls.add(const _TtsCall('stop'));
   }
 
   Future<void> sendComplete(String utteranceId) async {
-    final encoded = const StandardMethodCodec().encodeMethodCall(
-      MethodCall('onComplete', utteranceId),
-    );
-    await messenger.handlePlatformMessage(
-      TextToSpeech.channel.name,
-      encoded,
-      (_) {},
-    );
+    onDone?.call(utteranceId);
   }
 
   void uninstall() {
-    messenger.setMockMethodCallHandler(TextToSpeech.channel, null);
+    final previous = _previous;
+    if (previous != null) TextToSpeech.engine = previous;
     TextToSpeech.resetForTest();
   }
 }
@@ -95,8 +89,8 @@ void main() {
     test(
       'forwards speak/stop, fires matching onComplete, and ignores stale ids',
       () async {
-        final binding = TestWidgetsFlutterBinding.ensureInitialized();
-        final fake = _FakeTtsChannel(binding.defaultBinaryMessenger)..install();
+        TestWidgetsFlutterBinding.ensureInitialized();
+        final fake = _FakeTtsEngine()..install();
         addTearDown(fake.uninstall);
 
         final firstOwner = Object();
@@ -148,8 +142,7 @@ void main() {
     testWidgets(
       'shows Figma Reading aloud state while speaking and returns to Welcome on completion or stop',
       (tester) async {
-        final fake = _FakeTtsChannel(tester.binding.defaultBinaryMessenger)
-          ..install();
+        final fake = _FakeTtsEngine()..install();
         addTearDown(fake.uninstall);
         await tester.binding.setSurfaceSize(const Size(412, 917));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -201,26 +194,15 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Web preview stand-in: platform throws MissingPluginException.
-        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          TextToSpeech.channel,
-          (_) async => throw MissingPluginException(),
-        );
-        addTearDown(
-          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-            TextToSpeech.channel,
-            null,
-          ),
-        );
+        // Web preview stand-in: the speech plugin is missing.
+        final missing = _FakeTtsEngine(throwOnSpeak: true)..install();
+        addTearDown(missing.uninstall);
         await _tap(tester, 'Read this screen aloud');
         expect(find.text('Welcome!'), findsOneWidget);
         expect(find.text('Reading aloud…'), findsNothing);
 
         // Also stays on Welcome! when the Android engine rejects speak().
-        final failing = _FakeTtsChannel(
-          tester.binding.defaultBinaryMessenger,
-          acceptSpeak: false,
-        )..install();
+        final failing = _FakeTtsEngine(acceptSpeak: false)..install();
         addTearDown(failing.uninstall);
         await _tap(tester, 'Read this screen aloud');
         expect(failing.speaks, hasLength(1));
@@ -232,8 +214,7 @@ void main() {
     testWidgets('S0 Reading aloud state stays usable at 200% font size', (
       tester,
     ) async {
-      final fake = _FakeTtsChannel(tester.binding.defaultBinaryMessenger)
-        ..install();
+      final fake = _FakeTtsEngine()..install();
       addTearDown(fake.uninstall);
       tester.view.physicalSize = const Size(1080, 2340);
       tester.view.devicePixelRatio = 2.625;
@@ -262,8 +243,7 @@ void main() {
     testWidgets(
       'E2 speaks Are you okay and stops on response when C8 voice prompts is on',
       (tester) async {
-        final fake = _FakeTtsChannel(tester.binding.defaultBinaryMessenger)
-          ..install();
+        final fake = _FakeTtsEngine()..install();
         addTearDown(fake.uninstall);
         await tester.binding.setSurfaceSize(const Size(412, 917));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -296,8 +276,7 @@ void main() {
     testWidgets('E2 stays silent when C8 voice prompts is turned off', (
       tester,
     ) async {
-      final fake = _FakeTtsChannel(tester.binding.defaultBinaryMessenger)
-        ..install();
+      final fake = _FakeTtsEngine()..install();
       addTearDown(fake.uninstall);
       await tester.binding.setSurfaceSize(const Size(412, 917));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -324,8 +303,7 @@ void main() {
     testWidgets(
       'E4 reads the reminder aloud when C8 voice prompts is on and stays silent when turned off in C8',
       (tester) async {
-        final fake = _FakeTtsChannel(tester.binding.defaultBinaryMessenger)
-          ..install();
+        final fake = _FakeTtsEngine()..install();
         addTearDown(fake.uninstall);
         await tester.binding.setSurfaceSize(const Size(412, 917));
         addTearDown(() => tester.binding.setSurfaceSize(null));

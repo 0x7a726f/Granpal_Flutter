@@ -1,7 +1,11 @@
-import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
+import 'dart:async';
 
-/// A GPS location reading delivered from Android's `LocationManager`.
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show Locale;
+import 'package:geocoding/geocoding.dart';
+import 'package:geolocator/geolocator.dart';
+
+/// A GPS location reading with a short place label.
 class ElderLocationFix {
   const ElderLocationFix({
     required this.latitude,
@@ -14,36 +18,184 @@ class ElderLocationFix {
   final String label;
 }
 
-/// Streams GPS updates from Android behind a thin platform-channel wrapper.
-///
-/// On platforms without the `granpal/location` channel (such as the web preview
-/// and tests without a mock handler), [start] returns `false` and [stop] does
-/// nothing.
-abstract final class ElderLocationService {
-  static const channel = MethodChannel('granpal/location');
+/// Receives one GPS reading. [label] may be empty when no address is known.
+typedef LocationFixCallback = void Function(
+  double latitude,
+  double longitude,
+  String label,
+);
 
-  static bool _handlerRegistered = false;
+/// The GPS engine behind [ElderLocationService]. Tests replace it with a fake.
+abstract class LocationEngine {
+  /// Starts GPS updates. When [requestPermission] is `true`, Android asks for
+  /// location permission if it is not granted yet. Returns `true` when
+  /// updates are active.
+  Future<bool> start({
+    required bool requestPermission,
+    required LocationFixCallback onFix,
+  });
+
+  /// Stops GPS updates.
+  Future<void> stop();
+}
+
+/// Android GPS through the `geolocator` package, with place names from
+/// Android's geocoder through the `geocoding` package.
+///
+/// It uses Android's own `LocationManager` (`forceLocationManager`), not
+/// Google Play's location service: Google's service shows its own "Location
+/// Accuracy" consent dialog over the app (seen on the API 37 emulator on
+/// 16 Dec), and the app also works on phones and emulator images without
+/// Google Play.
+///
+/// The web preview does not ask for location (returns `false`), as decided
+/// in `plan.md`.
+class PackageLocationEngine implements LocationEngine {
+  /// How often Android sends a new reading, and the smallest move reported.
+  static const updateInterval = Duration(seconds: 5);
+  static const minimumDistanceMetres = 10;
+
+  StreamSubscription<Position>? _subscription;
+  Geocoding? _geocoding;
+  int _session = 0;
+  int _fixSerial = 0;
+  double? _lastLatitude;
+  double? _lastLongitude;
+
+  @override
+  Future<bool> start({
+    required bool requestPermission,
+    required LocationFixCallback onFix,
+  }) async {
+    if (kIsWeb) return false;
+    _cancelSubscription();
+    final session = ++_session;
+
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied && requestPermission) {
+      permission = await Geolocator.requestPermission();
+    }
+    if (session != _session) return false;
+    if (permission != LocationPermission.whileInUse &&
+        permission != LocationPermission.always) {
+      return false;
+    }
+
+    void deliver(Position position) =>
+        _deliver(session, position.latitude, position.longitude, onFix);
+
+    final last = await Geolocator.getLastKnownPosition(
+      forceAndroidLocationManager: true,
+    );
+    if (session != _session) return false;
+    if (last != null) deliver(last);
+
+    _subscription =
+        Geolocator.getPositionStream(
+          locationSettings: AndroidSettings(
+            forceLocationManager: true,
+            distanceFilter: minimumDistanceMetres,
+            intervalDuration: updateInterval,
+          ),
+        ).listen(
+          deliver,
+          // Location turned off in Android settings: the app restarts
+          // updates when it is opened again.
+          onError: (Object _) {},
+        );
+    return true;
+  }
+
+  Future<void> _deliver(
+    int session,
+    double latitude,
+    double longitude,
+    LocationFixCallback onFix,
+  ) async {
+    if (latitude == _lastLatitude && longitude == _lastLongitude) return;
+    _lastLatitude = latitude;
+    _lastLongitude = longitude;
+    final serial = ++_fixSerial;
+    final label = await _placeLabel(latitude, longitude);
+    // Drop the reading if GPS stopped or a newer reading arrived meanwhile.
+    if (session != _session || serial != _fixSerial) return;
+    onFix(latitude, longitude, label);
+  }
+
+  Future<String> _placeLabel(double latitude, double longitude) async {
+    try {
+      final geocoding = _geocoding ??= Geocoding(locale: const Locale('en'));
+      final places = await geocoding.placemarkFromCoordinates(
+        latitude,
+        longitude,
+      );
+      return formatPlacemark(places.firstOrNull) ?? '';
+    } catch (_) {
+      // No geocoder or no internet: the wrapper shows coordinates instead.
+      return '';
+    }
+  }
+
+  /// A short "Street, City" label, like the seeded "Near Syntagma, Athens".
+  @visibleForTesting
+  static String? formatPlacemark(Placemark? place) {
+    if (place == null) return null;
+    String? firstFilled(List<String?> values) {
+      for (final value in values) {
+        final trimmed = value?.trim() ?? '';
+        if (trimmed.isNotEmpty) return trimmed;
+      }
+      return null;
+    }
+
+    final name = place.name?.trim() ?? '';
+    final nameIsNumber = RegExp(r'^[\d-]+$').hasMatch(name);
+    final primary = firstFilled([
+      place.thoroughfare,
+      place.subLocality,
+      if (!nameIsNumber) name,
+    ]);
+    final secondary = firstFilled([
+      place.locality,
+      place.administrativeArea,
+      place.country,
+    ]);
+    final parts = <String>{?primary, ?secondary};
+    if (parts.isNotEmpty) return parts.join(', ');
+    return firstFilled([place.street]);
+  }
+
+  void _cancelSubscription() {
+    unawaited(_subscription?.cancel());
+    _subscription = null;
+    _lastLatitude = null;
+    _lastLongitude = null;
+  }
+
+  @override
+  Future<void> stop() async {
+    _session++;
+    _cancelSubscription();
+  }
+}
+
+/// Streams GPS updates from Android behind a thin wrapper.
+///
+/// When GPS is unavailable (the web preview, tests without a fake engine),
+/// [start] returns `false` and [stop] does nothing.
+abstract final class ElderLocationService {
+  /// The engine in use. Tests replace it with a fake.
+  @visibleForTesting
+  static LocationEngine engine = PackageLocationEngine();
+
   static int _startId = 0;
   static void Function(ElderLocationFix fix)? _onLocation;
 
-  static void _ensureHandlerRegistered() {
-    if (_handlerRegistered) return;
-    _handlerRegistered = true;
-    channel.setMethodCallHandler(_handleNativeCall);
-  }
-
-  static Future<void> _handleNativeCall(MethodCall call) async {
-    if (call.method != 'onLocation') return;
+  static void _handleFix(int startId, double lat, double lon, String label) {
+    if (startId != _startId) return;
     final callback = _onLocation;
     if (callback == null) return;
-    final raw = call.arguments;
-    if (raw is! Map) return;
-
-    final lat = (raw['latitude'] as num?)?.toDouble();
-    final lon = (raw['longitude'] as num?)?.toDouble();
-    if (lat == null ||
-        lon == null ||
-        !lat.isFinite ||
+    if (!lat.isFinite ||
         !lon.isFinite ||
         lat < -90 ||
         lat > 90 ||
@@ -52,12 +204,14 @@ abstract final class ElderLocationService {
       return;
     }
 
-    final rawLabel = (raw['label'] as String?)?.trim() ?? '';
-    final label = rawLabel.isEmpty
-        ? formatCoordinatesLabel(lat, lon)
-        : rawLabel;
-
-    callback(ElderLocationFix(latitude: lat, longitude: lon, label: label));
+    final trimmed = label.trim();
+    callback(
+      ElderLocationFix(
+        latitude: lat,
+        longitude: lon,
+        label: trimmed.isEmpty ? formatCoordinatesLabel(lat, lon) : trimmed,
+      ),
+    );
   }
 
   /// Formats a concise coordinate fallback label when offline or un-geocoded.
@@ -72,23 +226,19 @@ abstract final class ElderLocationService {
     required void Function(ElderLocationFix fix) onLocation,
     bool requestPermission = true,
   }) async {
-    _ensureHandlerRegistered();
     final id = ++_startId;
     _onLocation = onLocation;
     try {
-      final started =
-          await channel.invokeMethod<bool>('start', <String, Object>{
-            'requestPermission': requestPermission,
-          }) ??
-          false;
+      final started = await engine.start(
+        requestPermission: requestPermission,
+        onFix: (lat, lon, label) => _handleFix(id, lat, lon, label),
+      );
       if (!started && _startId == id) {
         _onLocation = null;
       }
       return started;
-    } on MissingPluginException {
-      if (_startId == id) _onLocation = null;
-      return false;
-    } on PlatformException {
+    } on Exception {
+      // MissingPluginException or PlatformException: no GPS.
       if (_startId == id) _onLocation = null;
       return false;
     }
@@ -99,11 +249,9 @@ abstract final class ElderLocationService {
     _startId++;
     _onLocation = null;
     try {
-      await channel.invokeMethod<void>('stop');
-    } on MissingPluginException {
-      // Safe no-op on the web preview and tests.
-    } on PlatformException {
-      // Safe no-op if the platform cannot stop location updates.
+      await engine.stop();
+    } on Exception {
+      // Safe no-op when GPS is unavailable or cannot stop.
     }
   }
 
@@ -111,7 +259,5 @@ abstract final class ElderLocationService {
   static void resetForTest() {
     _startId = 0;
     _onLocation = null;
-    _handlerRegistered = false;
-    channel.setMethodCallHandler(null);
   }
 }

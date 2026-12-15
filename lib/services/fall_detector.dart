@@ -1,7 +1,8 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
+import 'package:sensors_plus/sensors_plus.dart';
 
 /// A single 3-axis accelerometer reading in m/s² (including gravity).
 class AccelerometerSample {
@@ -126,55 +127,95 @@ class FallDetector {
   }
 }
 
-/// Streams Android accelerometer samples behind a thin platform-channel wrapper
-/// and feeds them to [FallDetector].
-///
-/// On platforms without the `granpal/accelerometer` channel (such as the web
-/// preview and tests without a mock handler), [start] returns `false` and
-/// [stop] does nothing.
-abstract final class FallDetectionService {
-  static const channel = MethodChannel('granpal/accelerometer');
+/// The motion-sensor engine behind [FallDetectionService]. Tests replace it
+/// with a fake.
+abstract class AccelerometerEngine {
+  /// Starts sending accelerometer samples to [onSample]. Returns `true` when
+  /// the sensor is being read.
+  Future<bool> start(void Function(AccelerometerSample sample) onSample);
 
-  static bool _handlerRegistered = false;
+  /// Stops reading the sensor.
+  Future<void> stop();
+}
+
+/// Android's accelerometer, through the `sensors_plus` package.
+///
+/// Readings come every ~20 ms ("game" rate). To keep work low, calm readings
+/// are passed on at most every [throttle]; any reading of at least
+/// [spikeThreshold] m/s² is always passed on so no impact is missed. The web
+/// preview does not read the sensor (returns `false`), as decided in
+/// `plan.md`.
+class PackageAccelerometerEngine implements AccelerometerEngine {
+  static const throttle = Duration(milliseconds: 45);
+  static const spikeThreshold = 18.0;
+
+  final Stopwatch _clock = Stopwatch()..start();
+  StreamSubscription<AccelerometerEvent>? _subscription;
+  int? _lastSentMs;
+
+  @override
+  Future<bool> start(void Function(AccelerometerSample sample) onSample) async {
+    if (kIsWeb) return false;
+    // No awaits before listening, so a stop() that follows cannot be missed.
+    unawaited(_subscription?.cancel());
+    _lastSentMs = null;
+    _subscription =
+        accelerometerEventStream(samplingPeriod: SensorInterval.gameInterval)
+            .listen(
+              (event) {
+                final sample = AccelerometerSample(
+                  x: event.x,
+                  y: event.y,
+                  z: event.z,
+                  timestampMs: _clock.elapsedMilliseconds,
+                );
+                final lastSent = _lastSentMs;
+                final isSpike = sample.magnitude >= spikeThreshold;
+                if (!isSpike &&
+                    lastSent != null &&
+                    sample.timestampMs - lastSent < throttle.inMilliseconds) {
+                  return;
+                }
+                _lastSentMs = sample.timestampMs;
+                onSample(sample);
+              },
+              // A phone without an accelerometer: fall detection stays off.
+              onError: (Object _) {},
+            );
+    return true;
+  }
+
+  @override
+  Future<void> stop() async {
+    final subscription = _subscription;
+    _subscription = null;
+    await subscription?.cancel();
+  }
+}
+
+/// Reads Android's accelerometer behind a thin wrapper and feeds the samples
+/// to [FallDetector].
+///
+/// When the sensor is unavailable (the web preview, tests without a fake
+/// engine), [start] returns `false` and [stop] does nothing.
+abstract final class FallDetectionService {
+  /// The engine in use. Tests replace it with a fake.
+  @visibleForTesting
+  static AccelerometerEngine engine = PackageAccelerometerEngine();
+
   static int _startId = 0;
   static VoidCallback? _onFallDetected;
   static FallDetector? _detector;
 
-  static void _ensureHandlerRegistered() {
-    if (_handlerRegistered) return;
-    _handlerRegistered = true;
-    channel.setMethodCallHandler(_handleNativeCall);
-  }
-
-  static double? _asDouble(Object? value) => switch (value) {
-    num v => v.toDouble(),
-    _ => null,
-  };
-
-  static Future<void> _handleNativeCall(MethodCall call) async {
-    if (call.method != 'onSample') return;
+  static void _handleSample(int startId, AccelerometerSample sample) {
+    if (startId != _startId) return;
     final callback = _onFallDetected;
     final detector = _detector;
     if (callback == null || detector == null) return;
-    final raw = call.arguments;
-    if (raw is! Map) return;
-
-    final x = _asDouble(raw['x']);
-    final y = _asDouble(raw['y']);
-    final z = _asDouble(raw['z']);
-    final rawTimestamp = raw['timestampMs'];
-    final int? timestampMs = switch (rawTimestamp) {
-      int value => value,
-      double value when value.isFinite => value.toInt(),
-      _ => null,
-    };
-    if (x == null || y == null || z == null || timestampMs == null) return;
-    if (!x.isFinite || !y.isFinite || !z.isFinite) return;
-
-    final detected = detector.addSample(
-      AccelerometerSample(x: x, y: y, z: z, timestampMs: timestampMs),
-    );
-    if (detected) {
+    if (!sample.x.isFinite || !sample.y.isFinite || !sample.z.isFinite) {
+      return;
+    }
+    if (detector.addSample(sample)) {
       callback();
     }
   }
@@ -182,30 +223,24 @@ abstract final class FallDetectionService {
   /// Starts accelerometer monitoring and calls [onFallDetected] when a fall
   /// pattern is detected.
   ///
-  /// Returns `true` if Android registered the accelerometer listener.
+  /// Returns `true` if Android started reading the accelerometer.
   static Future<bool> start({
     required VoidCallback onFallDetected,
     FallDetector? detector,
   }) async {
-    _ensureHandlerRegistered();
     final id = ++_startId;
     _onFallDetected = onFallDetected;
     _detector = detector ?? FallDetector();
     try {
-      final started = await channel.invokeMethod<bool>('start') ?? false;
+      final started = await engine.start((sample) => _handleSample(id, sample));
       if (_startId != id) return false;
       if (!started) {
         _onFallDetected = null;
         _detector = null;
       }
       return started;
-    } on MissingPluginException {
-      if (_startId == id) {
-        _onFallDetected = null;
-        _detector = null;
-      }
-      return false;
-    } on PlatformException {
+    } on Exception {
+      // MissingPluginException or PlatformException: no sensor.
       if (_startId == id) {
         _onFallDetected = null;
         _detector = null;
@@ -220,11 +255,9 @@ abstract final class FallDetectionService {
     _onFallDetected = null;
     _detector = null;
     try {
-      await channel.invokeMethod<void>('stop');
-    } on MissingPluginException {
-      // Safe no-op on the web preview and tests.
-    } on PlatformException {
-      // Safe no-op if the platform cannot stop accelerometer updates.
+      await engine.stop();
+    } on Exception {
+      // Safe no-op when the sensor is unavailable or cannot stop.
     }
   }
 
@@ -239,7 +272,5 @@ abstract final class FallDetectionService {
     _startId = 0;
     _onFallDetected = null;
     _detector = null;
-    _handlerRegistered = false;
-    channel.setMethodCallHandler(null);
   }
 }

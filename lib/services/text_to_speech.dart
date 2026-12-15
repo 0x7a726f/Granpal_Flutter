@@ -1,30 +1,89 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+
+/// The speech engine behind [TextToSpeech]. Tests replace it with a fake.
+abstract class SpeechEngine {
+  /// Called with the id of an utterance that finished speaking or failed.
+  abstract void Function(String id)? onDone;
+
+  /// Starts speaking [text] as utterance [id], replacing any speech in
+  /// progress. Returns `true` if the engine accepted it.
+  Future<bool> speak(String id, String text);
+
+  /// Stops any speech in progress.
+  Future<void> stop();
+}
+
+/// Android's built-in text-to-speech, through the `flutter_tts` package.
+///
+/// The web preview stays silent (returns `false`), as decided in `plan.md`.
+class FlutterTtsSpeechEngine implements SpeechEngine {
+  /// Android's normal speaking rate is 1.0; GranPal speaks a little slower.
+  /// `flutter_tts` doubles the value on Android, so 0.475 here is 0.95 there.
+  static const speechRate = 0.475;
+
+  FlutterTts? _tts;
+  String? _currentId;
+
+  @override
+  void Function(String id)? onDone;
+
+  Future<FlutterTts> _ready() async {
+    final existing = _tts;
+    if (existing != null) return existing;
+    final tts = FlutterTts();
+    tts.setCompletionHandler(_finished);
+    tts.setErrorHandler((_) => _finished());
+    // US English, or any English voice when the US voice is missing.
+    if (await tts.setLanguage('en-US') != 1) {
+      await tts.setLanguage('en');
+    }
+    await tts.setSpeechRate(speechRate);
+    return _tts = tts;
+  }
+
+  void _finished() {
+    final id = _currentId;
+    _currentId = null;
+    if (id != null) onDone?.call(id);
+  }
+
+  @override
+  Future<bool> speak(String id, String text) async {
+    if (kIsWeb) return false;
+    final tts = await _ready();
+    _currentId = id;
+    // Without awaitSpeakCompletion, flutter_tts flushes the queue, so a new
+    // prompt replaces the one in progress. It returns 1 when Android accepts.
+    final accepted = await tts.speak(text) == 1;
+    if (!accepted && _currentId == id) _currentId = null;
+    return accepted;
+  }
+
+  @override
+  Future<void> stop() async {
+    if (kIsWeb) return;
+    _currentId = null;
+    await (await _ready()).stop();
+  }
+}
 
 /// Speaks prompts aloud through Android's built-in text-to-speech engine.
 ///
-/// On platforms without the `granpal/tts` channel (such as the web preview
-/// and widget tests without a mock handler), [speak] returns `false` and
-/// [stop] does nothing.
+/// When speech is unavailable (the web preview, tests without a fake
+/// engine), [speak] returns `false` and [stop] does nothing.
 abstract final class TextToSpeech {
-  static const channel = MethodChannel('granpal/tts');
+  /// The engine in use. Tests replace it with a fake.
+  @visibleForTesting
+  static SpeechEngine engine = FlutterTtsSpeechEngine();
 
-  static bool _handlerRegistered = false;
   static int _nextId = 0;
   static String? _activeUtteranceId;
   static Object? _activeOwner;
   static VoidCallback? _onComplete;
 
-  static void _ensureHandlerRegistered() {
-    if (_handlerRegistered) return;
-    _handlerRegistered = true;
-    channel.setMethodCallHandler(_handleNativeCall);
-  }
-
-  static Future<void> _handleNativeCall(MethodCall call) async {
-    if (call.method != 'onComplete') return;
-    final utteranceId = call.arguments as String?;
-    if (utteranceId == null || utteranceId != _activeUtteranceId) return;
+  static void _handleDone(String utteranceId) {
+    if (utteranceId != _activeUtteranceId) return;
     final callback = _onComplete;
     _clearActive();
     callback?.call();
@@ -42,7 +101,6 @@ abstract final class TextToSpeech {
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return false;
-    _ensureHandlerRegistered();
 
     final utteranceId = 'tts_${++_nextId}';
     _activeUtteranceId = utteranceId;
@@ -50,20 +108,14 @@ abstract final class TextToSpeech {
     _onComplete = onComplete;
 
     try {
-      final started =
-          await channel.invokeMethod<bool>('speak', <String, String>{
-            'id': utteranceId,
-            'text': trimmed,
-          }) ??
-          false;
+      final speech = engine..onDone = _handleDone;
+      final started = await speech.speak(utteranceId, trimmed);
       if (!started && _activeUtteranceId == utteranceId) {
         _clearActive();
       }
       return started;
-    } on MissingPluginException {
-      if (_activeUtteranceId == utteranceId) _clearActive();
-      return false;
-    } on PlatformException {
+    } on Exception {
+      // MissingPluginException or PlatformException: no speech engine.
       if (_activeUtteranceId == utteranceId) _clearActive();
       return false;
     }
@@ -78,11 +130,9 @@ abstract final class TextToSpeech {
     if (owner != null && !identical(_activeOwner, owner)) return;
     _clearActive();
     try {
-      await channel.invokeMethod<void>('stop');
-    } on MissingPluginException {
-      // Safe no-op on the web preview and tests.
-    } on PlatformException {
-      // Safe no-op if the platform engine cannot stop.
+      await engine.stop();
+    } on Exception {
+      // Safe no-op when the engine is unavailable or cannot stop.
     }
   }
 
@@ -96,7 +146,5 @@ abstract final class TextToSpeech {
   static void resetForTest() {
     _clearActive();
     _nextId = 0;
-    _handlerRegistered = false;
-    channel.setMethodCallHandler(null);
   }
 }

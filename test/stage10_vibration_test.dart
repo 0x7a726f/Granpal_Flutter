@@ -5,26 +5,25 @@ import 'package:granpal/services/vibration.dart';
 import 'package:granpal/widgets/atoms/sos_hold_button.dart';
 import 'package:material_ui/material_ui.dart';
 
-class _FakeVibrationChannel {
-  _FakeVibrationChannel(this.messenger);
-
-  final TestDefaultBinaryMessenger messenger;
+class _FakeVibrationEngine implements VibrationEngine {
   final List<String> patterns = [];
   int cancelCount = 0;
+  VibrationEngine? _previous;
 
   void install() {
-    messenger.setMockMethodCallHandler(GranPalVibration.channel, (call) async {
-      switch (call.method) {
-        case 'vibrate':
-          patterns.add(call.arguments as String);
-          return true;
-        case 'cancel':
-          cancelCount++;
-          return null;
-        default:
-          return null;
-      }
-    });
+    _previous = GranPalVibration.engine;
+    GranPalVibration.engine = this;
+  }
+
+  @override
+  Future<bool> vibrate(VibrationPattern pattern) async {
+    patterns.add(pattern.name);
+    return true;
+  }
+
+  @override
+  Future<void> cancel() async {
+    cancelCount++;
   }
 
   void clear() {
@@ -33,7 +32,8 @@ class _FakeVibrationChannel {
   }
 
   void uninstall() {
-    messenger.setMockMethodCallHandler(GranPalVibration.channel, null);
+    final previous = _previous;
+    if (previous != null) GranPalVibration.engine = previous;
     GranPalVibration.resetForTest();
   }
 }
@@ -68,15 +68,12 @@ void main() {
     test(
       'uses distinct pattern names and respects owner-scoped cancel',
       () async {
-        final binding = TestWidgetsFlutterBinding.ensureInitialized();
-        final fake = _FakeVibrationChannel(binding.defaultBinaryMessenger)
-          ..install();
+        TestWidgetsFlutterBinding.ensureInitialized();
+        final fake = _FakeVibrationEngine()..install();
         addTearDown(fake.uninstall);
 
-        final wireNames = VibrationPattern.values
-            .map((p) => p.wireName)
-            .toSet();
-        expect(wireNames, hasLength(4));
+        final patternNames = VibrationPattern.values.map((p) => p.name).toSet();
+        expect(patternNames, hasLength(4));
 
         final firstOwner = Object();
         final secondOwner = Object();
@@ -104,8 +101,8 @@ void main() {
         await GranPalVibration.cancel(owner: secondOwner);
         expect(fake.cancelCount, 1);
         expect(fake.patterns, [
-          VibrationPattern.fallCheck.wireName,
-          VibrationPattern.fallCheckUrgent.wireName,
+          VibrationPattern.fallCheck.name,
+          VibrationPattern.fallCheckUrgent.name,
         ]);
       },
     );
@@ -115,9 +112,7 @@ void main() {
     testWidgets(
       'plays fallCheck on open, switches to stronger fallCheckUrgent at 5 seconds left, and cancels on reply',
       (tester) async {
-        final fake = _FakeVibrationChannel(
-          tester.binding.defaultBinaryMessenger,
-        )..install();
+        final fake = _FakeVibrationEngine()..install();
         addTearDown(fake.uninstall);
         await tester.binding.setSurfaceSize(const Size(412, 917));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -135,19 +130,19 @@ void main() {
         await tester.pumpAndSettle();
 
         await _chooseDemoAction(tester, 'Trigger fall');
-        expect(fake.patterns, [VibrationPattern.fallCheck.wireName]);
+        expect(fake.patterns, [VibrationPattern.fallCheck.name]);
 
         // After 14 seconds (6 seconds left), countdown is still normal (not urgent).
         await tester.pump(const Duration(seconds: 14));
         expect(find.text('6 seconds left'), findsOneWidget);
-        expect(fake.patterns, [VibrationPattern.fallCheck.wireName]);
+        expect(fake.patterns, [VibrationPattern.fallCheck.name]);
 
         // At 5 seconds left (countdown turns red), plays stronger urgent pattern once.
         await tester.pump(const Duration(seconds: 1));
         expect(find.text('5 seconds left'), findsOneWidget);
         expect(fake.patterns, [
-          VibrationPattern.fallCheck.wireName,
-          VibrationPattern.fallCheckUrgent.wireName,
+          VibrationPattern.fallCheck.name,
+          VibrationPattern.fallCheckUrgent.name,
         ]);
 
         // Subsequent seconds do not re-trigger urgent pattern.
@@ -162,8 +157,7 @@ void main() {
     );
 
     testWidgets('E2 stays still when C8 vibration is off', (tester) async {
-      final fake = _FakeVibrationChannel(tester.binding.defaultBinaryMessenger)
-        ..install();
+      final fake = _FakeVibrationEngine()..install();
       addTearDown(fake.uninstall);
       await tester.binding.setSurfaceSize(const Size(412, 917));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -191,9 +185,7 @@ void main() {
     testWidgets(
       'E4 plays medicationReminder when C8 vibration is on and stays still when turned off in C8',
       (tester) async {
-        final fake = _FakeVibrationChannel(
-          tester.binding.defaultBinaryMessenger,
-        )..install();
+        final fake = _FakeVibrationEngine()..install();
         addTearDown(fake.uninstall);
         await tester.binding.setSurfaceSize(const Size(412, 917));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -211,7 +203,7 @@ void main() {
         await tester.pumpAndSettle();
 
         await _tap(tester, 'Open reminder');
-        expect(fake.patterns, [VibrationPattern.medicationReminder.wireName]);
+        expect(fake.patterns, [VibrationPattern.medicationReminder.name]);
 
         await _tap(tester, 'Remind me later');
         expect(fake.cancelCount, greaterThanOrEqualTo(1));
@@ -238,9 +230,7 @@ void main() {
     testWidgets(
       'E1 SOS hold plays sosHold, cancels on early release, and respects C8 vibration off',
       (tester) async {
-        final fake = _FakeVibrationChannel(
-          tester.binding.defaultBinaryMessenger,
-        )..install();
+        final fake = _FakeVibrationEngine()..install();
         addTearDown(fake.uninstall);
         await tester.binding.setSurfaceSize(const Size(412, 917));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -260,7 +250,7 @@ void main() {
         final sosCenter = tester.getCenter(find.byType(SosHoldButton));
         final gesture = await tester.startGesture(sosCenter);
         await tester.pump(const Duration(milliseconds: 400));
-        expect(fake.patterns, [VibrationPattern.sosHold.wireName]);
+        expect(fake.patterns, [VibrationPattern.sosHold.name]);
 
         // Releasing early cancels the SOS hold vibration.
         await gesture.up();

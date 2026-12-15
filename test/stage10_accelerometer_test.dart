@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:granpal/data/data.dart';
 import 'package:granpal/main.dart';
@@ -14,41 +13,35 @@ import 'package:granpal/widgets/molecules/granpal_map_card.dart';
 import 'package:granpal/widgets/organisms/granpal_action_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 
-class _FakeAccelerometerChannel {
-  _FakeAccelerometerChannel(this.messenger, {this.grantStart = true});
+class _FakeAccelerometerEngine implements AccelerometerEngine {
+  _FakeAccelerometerEngine({this.grantStart = true, this.pendingStart});
 
-  final TestDefaultBinaryMessenger messenger;
   bool grantStart;
+
+  /// When set, start() waits for it, like a slow sensor.
+  final Future<bool>? pendingStart;
   int startCount = 0;
   int stopCount = 0;
   int _nextTimestampMs = 1000;
+  void Function(AccelerometerSample sample)? _onSample;
+  AccelerometerEngine? _previous;
 
   void install() {
-    messenger.setMockMethodCallHandler(FallDetectionService.channel, (
-      call,
-    ) async {
-      switch (call.method) {
-        case 'start':
-          startCount++;
-          return grantStart;
-        case 'stop':
-          stopCount++;
-          return null;
-        default:
-          return null;
-      }
-    });
+    _previous = FallDetectionService.engine;
+    FallDetectionService.engine = this;
   }
 
-  Future<void> emitRawSample(Map<String, Object?> payload) async {
-    final encoded = const StandardMethodCodec().encodeMethodCall(
-      MethodCall('onSample', payload),
-    );
-    await messenger.handlePlatformMessage(
-      FallDetectionService.channel.name,
-      encoded,
-      (_) {},
-    );
+  @override
+  Future<bool> start(void Function(AccelerometerSample sample) onSample) async {
+    startCount++;
+    final started = await (pendingStart ?? Future.value(grantStart));
+    _onSample = started ? onSample : null;
+    return started;
+  }
+
+  @override
+  Future<void> stop() async {
+    stopCount++;
   }
 
   Future<void> emitSample({
@@ -56,12 +49,11 @@ class _FakeAccelerometerChannel {
     required double y,
     required double z,
     required int timestampMs,
-  }) => emitRawSample(<String, Object>{
-    'x': x,
-    'y': y,
-    'z': z,
-    'timestampMs': timestampMs,
-  });
+  }) async {
+    _onSample?.call(
+      AccelerometerSample(x: x, y: y, z: z, timestampMs: timestampMs),
+    );
+  }
 
   Future<void> emitFallSequence({int? startMs}) async {
     final t0 = startMs ?? _nextTimestampMs;
@@ -73,7 +65,8 @@ class _FakeAccelerometerChannel {
   }
 
   void uninstall() {
-    messenger.setMockMethodCallHandler(FallDetectionService.channel, null);
+    final previous = _previous;
+    if (previous != null) FallDetectionService.engine = previous;
     FallDetectionService.resetForTest();
   }
 }
@@ -597,9 +590,8 @@ void main() {
     );
 
     test('forwards start/stop, feeds onSample events to detector, and fires onFallDetected', () async {
-      final binding = TestWidgetsFlutterBinding.ensureInitialized();
-      final fake = _FakeAccelerometerChannel(binding.defaultBinaryMessenger)
-        ..install();
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final fake = _FakeAccelerometerEngine()..install();
       addTearDown(fake.uninstall);
 
       var detections = 0;
@@ -609,14 +601,14 @@ void main() {
       );
       expect(fake.startCount, 1);
 
-      // Invalid NaN and non-num payloads are ignored safely without throwing.
+      // NaN and infinite readings are ignored safely without throwing.
       await fake.emitSample(x: double.nan, y: 25.0, z: 0, timestampMs: 500);
-      await fake.emitRawSample(<String, Object?>{
-        'x': 'not-a-number',
-        'y': 26.0,
-        'z': 0.0,
-        'timestampMs': 600,
-      });
+      await fake.emitSample(
+        x: double.infinity,
+        y: 26.0,
+        z: 0,
+        timestampMs: 600,
+      );
       expect(detections, 0);
 
       // Valid fall sequence triggers callback once.
@@ -638,22 +630,11 @@ void main() {
     test(
       'start returns false when superseded by stop before platform replies',
       () async {
-        final binding = TestWidgetsFlutterBinding.ensureInitialized();
+        TestWidgetsFlutterBinding.ensureInitialized();
         final completer = Completer<bool>();
-        binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          FallDetectionService.channel,
-          (call) async {
-            if (call.method == 'start') return completer.future;
-            return null;
-          },
-        );
-        addTearDown(() {
-          binding.defaultBinaryMessenger.setMockMethodCallHandler(
-            FallDetectionService.channel,
-            null,
-          );
-          FallDetectionService.resetForTest();
-        });
+        final fake = _FakeAccelerometerEngine(pendingStart: completer.future)
+          ..install();
+        addTearDown(fake.uninstall);
 
         final startFuture = FallDetectionService.start(onFallDetected: () {});
         await FallDetectionService.stop();
@@ -667,9 +648,7 @@ void main() {
     testWidgets(
       'opens E2 from E1 and answering I’m OK returns to E1 and logs check',
       (tester) async {
-        final fake = _FakeAccelerometerChannel(
-          tester.binding.defaultBinaryMessenger,
-        )..install();
+        final fake = _FakeAccelerometerEngine()..install();
         addTearDown(fake.uninstall);
 
         final db = await _launchApp(tester, role: AppRole.elder);
@@ -702,9 +681,7 @@ void main() {
     testWidgets(
       'opens E2 from E4; answering I’m OK returns to E4, and answering I need help opens E5',
       (tester) async {
-        final fake = _FakeAccelerometerChannel(
-          tester.binding.defaultBinaryMessenger,
-        )..install();
+        final fake = _FakeAccelerometerEngine()..install();
         addTearDown(fake.uninstall);
 
         final db = await _launchApp(tester, role: AppRole.elder);
@@ -749,9 +726,7 @@ void main() {
     testWidgets(
       'opens E2 while E4 voice reply dialog is open: I’m OK returns to dialog, I need help opens E5 and cancel returns to E1',
       (tester) async {
-        final fake = _FakeAccelerometerChannel(
-          tester.binding.defaultBinaryMessenger,
-        )..install();
+        final fake = _FakeAccelerometerEngine()..install();
         addTearDown(fake.uninstall);
 
         await _launchApp(tester, role: AppRole.elder);
@@ -802,9 +777,7 @@ void main() {
     testWidgets(
       'opens E2 while E5 is open: I’m OK returns to E5 and I need help does not push duplicate E5',
       (tester) async {
-        final fake = _FakeAccelerometerChannel(
-          tester.binding.defaultBinaryMessenger,
-        )..install();
+        final fake = _FakeAccelerometerEngine()..install();
         addTearDown(fake.uninstall);
 
         final db = await _launchApp(tester, role: AppRole.elder);
@@ -849,9 +822,7 @@ void main() {
     testWidgets(
       'escalating on E2 while E5 has Cancel the alert? dialog open dismisses the dialog without duplicating E5',
       (tester) async {
-        final fake = _FakeAccelerometerChannel(
-          tester.binding.defaultBinaryMessenger,
-        )..install();
+        final fake = _FakeAccelerometerEngine()..install();
         addTearDown(fake.uninstall);
 
         final db = await _launchApp(tester, role: AppRole.elder);
@@ -909,9 +880,7 @@ void main() {
     testWidgets(
       'opens E2 from Call 112 simulation: I’m OK stays on Call 112, while I need help and timeout return to existing E5',
       (tester) async {
-        final fake = _FakeAccelerometerChannel(
-          tester.binding.defaultBinaryMessenger,
-        )..install();
+        final fake = _FakeAccelerometerEngine()..install();
         addTearDown(fake.uninstall);
 
         await _launchApp(tester, role: AppRole.elder);
@@ -966,9 +935,7 @@ void main() {
     testWidgets('does not open a duplicate E2 when E2 is already open', (
       tester,
     ) async {
-      final fake = _FakeAccelerometerChannel(
-        tester.binding.defaultBinaryMessenger,
-      )..install();
+      final fake = _FakeAccelerometerEngine()..install();
       addTearDown(fake.uninstall);
 
       await _launchApp(tester, role: AppRole.elder);
@@ -994,9 +961,7 @@ void main() {
     testWidgets(
       'does not run on S0 or Caregiver role, and pauses/resumes with app lifecycle',
       (tester) async {
-        final fake = _FakeAccelerometerChannel(
-          tester.binding.defaultBinaryMessenger,
-        )..install();
+        final fake = _FakeAccelerometerEngine()..install();
         addTearDown(fake.uninstall);
 
         // Start on S0 (no role selected).
@@ -1060,10 +1025,7 @@ void main() {
     testWidgets(
       'unavailable accelerometer attempts start once per elder session without retrying on repo updates',
       (tester) async {
-        final fake = _FakeAccelerometerChannel(
-          tester.binding.defaultBinaryMessenger,
-          grantStart: false,
-        )..install();
+        final fake = _FakeAccelerometerEngine(grantStart: false)..install();
         addTearDown(fake.uninstall);
 
         await _launchApp(tester, role: AppRole.elder);

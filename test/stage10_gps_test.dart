@@ -1,37 +1,46 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geocoding/geocoding.dart' show Placemark;
 import 'package:granpal/data/data.dart';
 import 'package:granpal/main.dart';
 import 'package:granpal/services/elder_location_service.dart';
 import 'package:granpal/widgets/molecules/granpal_map_card.dart';
 import 'package:material_ui/material_ui.dart';
 
-class _FakeLocationChannel {
-  _FakeLocationChannel(this.messenger, {this.grantStart = true});
+class _FakeLocationEngine implements LocationEngine {
+  _FakeLocationEngine({this.grantStart = true, this.startResult});
 
-  final TestDefaultBinaryMessenger messenger;
   bool grantStart;
+
+  /// When set, decides start()'s answer, e.g. a permission dialog still open.
+  final Future<bool> Function(bool requestPermission)? startResult;
   final List<bool> startPermissionFlags = [];
   int stopCount = 0;
+  LocationFixCallback? _onFix;
+  LocationEngine? _previous;
 
   void install() {
-    messenger.setMockMethodCallHandler(ElderLocationService.channel, (
-      call,
-    ) async {
-      switch (call.method) {
-        case 'start':
-          final args = Map<Object?, Object?>.from(call.arguments as Map);
-          startPermissionFlags.add(args['requestPermission'] as bool);
-          return grantStart;
-        case 'stop':
-          stopCount++;
-          return null;
-        default:
-          return null;
-      }
-    });
+    _previous = ElderLocationService.engine;
+    ElderLocationService.engine = this;
+  }
+
+  @override
+  Future<bool> start({
+    required bool requestPermission,
+    required LocationFixCallback onFix,
+  }) async {
+    startPermissionFlags.add(requestPermission);
+    final started =
+        await (startResult?.call(requestPermission) ??
+            Future.value(grantStart));
+    _onFix = started ? onFix : null;
+    return started;
+  }
+
+  @override
+  Future<void> stop() async {
+    stopCount++;
   }
 
   Future<void> emitFix({
@@ -39,22 +48,12 @@ class _FakeLocationChannel {
     required double longitude,
     String label = '',
   }) async {
-    final encoded = const StandardMethodCodec().encodeMethodCall(
-      MethodCall('onLocation', <String, Object>{
-        'latitude': latitude,
-        'longitude': longitude,
-        'label': label,
-      }),
-    );
-    await messenger.handlePlatformMessage(
-      ElderLocationService.channel.name,
-      encoded,
-      (_) {},
-    );
+    _onFix?.call(latitude, longitude, label);
   }
 
   void uninstall() {
-    messenger.setMockMethodCallHandler(ElderLocationService.channel, null);
+    final previous = _previous;
+    if (previous != null) ElderLocationService.engine = previous;
     ElderLocationService.resetForTest();
   }
 }
@@ -85,6 +84,46 @@ void main() {
     ElderLocationService.resetForTest();
   });
 
+  group('Place labels from Android\'s geocoder (geocoding package)', () {
+    String? label(Placemark place) =>
+        PackageLocationEngine.formatPlacemark(place);
+
+    test('uses "street, city" like the seeded "Near Syntagma, Athens"', () {
+      expect(
+        label(
+          const Placemark(
+            name: '2',
+            thoroughfare: 'Platia Sintagmatos',
+            locality: 'Athina',
+            country: 'Greece',
+          ),
+        ),
+        'Platia Sintagmatos, Athina',
+      );
+    });
+
+    test('falls back to the area or a place name, then the region', () {
+      expect(
+        label(const Placemark(subLocality: 'Plaka', locality: 'Athina')),
+        'Plaka, Athina',
+      );
+      // A house number alone is not a useful place name.
+      expect(
+        label(const Placemark(name: '12-14', administrativeArea: 'Attica')),
+        'Attica',
+      );
+      expect(
+        label(const Placemark(name: 'Acropolis', country: 'Greece')),
+        'Acropolis, Greece',
+      );
+    });
+
+    test('returns null when Android knows nothing about the place', () {
+      expect(label(const Placemark()), isNull);
+      expect(PackageLocationEngine.formatPlacemark(null), isNull);
+    });
+  });
+
   group('ElderLocationService wrapper (Stage 10)', () {
     test(
       'returns false and does not throw when no native handler exists',
@@ -96,9 +135,8 @@ void main() {
     );
 
     test('delivers valid fixes, formats blank labels as coordinates, and ignores invalid values', () async {
-      final binding = TestWidgetsFlutterBinding.ensureInitialized();
-      final fake = _FakeLocationChannel(binding.defaultBinaryMessenger)
-        ..install();
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final fake = _FakeLocationEngine()..install();
       addTearDown(fake.uninstall);
 
       final received = <ElderLocationFix>[];
@@ -145,8 +183,7 @@ void main() {
     testWidgets(
       'elder requests permission once, saves GPS fix, and shows it on C1, C2, and C5',
       (tester) async {
-        final fake = _FakeLocationChannel(tester.binding.defaultBinaryMessenger)
-          ..install();
+        final fake = _FakeLocationEngine()..install();
         addTearDown(fake.uninstall);
         await tester.binding.setSurfaceSize(const Size(412, 917));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -219,8 +256,7 @@ void main() {
     testWidgets(
       'caregiver does not prompt for permission, keeps seeded place until coordinates move, then updates live',
       (tester) async {
-        final fake = _FakeLocationChannel(tester.binding.defaultBinaryMessenger)
-          ..install();
+        final fake = _FakeLocationEngine()..install();
         addTearDown(fake.uninstall);
         await tester.binding.setSurfaceSize(const Size(412, 917));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -262,10 +298,7 @@ void main() {
     testWidgets(
       'denied location permission keeps seeded location without re-prompting in a loop',
       (tester) async {
-        final fake = _FakeLocationChannel(
-          tester.binding.defaultBinaryMessenger,
-          grantStart: false,
-        )..install();
+        final fake = _FakeLocationEngine(grantStart: false)..install();
         addTearDown(fake.uninstall);
         await tester.binding.setSurfaceSize(const Size(412, 917));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -294,28 +327,12 @@ void main() {
       'survives Android pause/resume while the system location permission dialog is open',
       (tester) async {
         final completer = Completer<bool>();
-        final startFlags = <bool>[];
         var granted = false;
-        final messenger = tester.binding.defaultBinaryMessenger;
-        messenger.setMockMethodCallHandler(ElderLocationService.channel, (
-          call,
-        ) async {
-          if (call.method == 'start') {
-            final args = Map<Object?, Object?>.from(call.arguments as Map);
-            final ask = args['requestPermission'] as bool;
-            startFlags.add(ask);
-            if (ask) return completer.future;
-            return granted;
-          }
-          return null;
-        });
-        addTearDown(() {
-          messenger.setMockMethodCallHandler(
-            ElderLocationService.channel,
-            null,
-          );
-          ElderLocationService.resetForTest();
-        });
+        final fake = _FakeLocationEngine(
+          startResult: (ask) => ask ? completer.future : Future.value(granted),
+        )..install();
+        addTearDown(fake.uninstall);
+        final startFlags = fake.startPermissionFlags;
 
         await tester.binding.setSurfaceSize(const Size(412, 917));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -353,17 +370,10 @@ void main() {
 
         // Resuming starts cleanly with requestPermission: false and receives fixes.
         expect(startFlags.last, isFalse);
-        final encoded = const StandardMethodCodec().encodeMethodCall(
-          const MethodCall('onLocation', <String, Object>{
-            'latitude': 37.9715,
-            'longitude': 23.7257,
-            'label': 'Plaka, Athens',
-          }),
-        );
-        await messenger.handlePlatformMessage(
-          ElderLocationService.channel.name,
-          encoded,
-          (_) {},
+        await fake.emitFix(
+          latitude: 37.9715,
+          longitude: 23.7257,
+          label: 'Plaka, Athens',
         );
         await tester.pumpAndSettle();
 

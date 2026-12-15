@@ -14,8 +14,7 @@ abstract final class MapLicence {
 
   static Future<bool> open() async {
     try {
-      return await _channel.invokeMethod<bool>('open', url.toString()) ??
-          false;
+      return await _channel.invokeMethod<bool>('open', url.toString()) ?? false;
     } on MissingPluginException {
       return false;
     } on PlatformException {
