@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:granpal/data/data.dart';
@@ -285,6 +287,90 @@ void main() {
           (person) => person.id == GranPalDemoConstants.defaultElderId,
         );
         expect(grandpa.lastKnownLocation?.label, 'Near Syntagma, Athens');
+      },
+    );
+
+    testWidgets(
+      'survives Android pause/resume while the system location permission dialog is open',
+      (tester) async {
+        final completer = Completer<bool>();
+        final startFlags = <bool>[];
+        var granted = false;
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(ElderLocationService.channel, (
+          call,
+        ) async {
+          if (call.method == 'start') {
+            final args = Map<Object?, Object?>.from(call.arguments as Map);
+            final ask = args['requestPermission'] as bool;
+            startFlags.add(ask);
+            if (ask) return completer.future;
+            return granted;
+          }
+          return null;
+        });
+        addTearDown(() {
+          messenger.setMockMethodCallHandler(
+            ElderLocationService.channel,
+            null,
+          );
+          ElderLocationService.resetForTest();
+        });
+
+        await tester.binding.setSurfaceSize(const Size(412, 917));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final now = DateTime(2026, 12, 10, 14, 5);
+        final db = InMemoryGranPalDatabase();
+        await db.initialize(referenceTime: now);
+        await db.saveSettings(const AppSettings(selectedRole: AppRole.elder));
+        await tester.pumpWidget(GranPalApp(database: db, clock: () => now));
+        await tester.pumpAndSettle();
+
+        expect(startFlags, [true]);
+
+        // System permission dialog briefly pauses MainActivity before Allow returns.
+        for (final state in const [
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        await tester.pump();
+
+        granted = true;
+        completer.complete(true);
+        await tester.pump();
+
+        for (final state in const [
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        await tester.pumpAndSettle();
+
+        // Resuming starts cleanly with requestPermission: false and receives fixes.
+        expect(startFlags.last, isFalse);
+        final encoded = const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('onLocation', <String, Object>{
+            'latitude': 37.9715,
+            'longitude': 23.7257,
+            'label': 'Plaka, Athens',
+          }),
+        );
+        await messenger.handlePlatformMessage(
+          ElderLocationService.channel.name,
+          encoded,
+          (_) {},
+        );
+        await tester.pumpAndSettle();
+
+        final grandpa = (await db.getPeople()).singleWhere(
+          (person) => person.id == GranPalDemoConstants.defaultElderId,
+        );
+        expect(grandpa.lastKnownLocation?.label, 'Plaka, Athens');
       },
     );
   });

@@ -29,24 +29,26 @@ enum VibrationPattern {
 abstract final class GranPalVibration {
   static const channel = MethodChannel('granpal/vibration');
 
+  static int _vibrateId = 0;
   static Object? _activeOwner;
 
   /// Plays [pattern] on Android. Returns `true` if the vibrator accepted it.
   static Future<bool> vibrate(VibrationPattern pattern, {Object? owner}) async {
+    final id = ++_vibrateId;
     _activeOwner = owner;
     try {
       final started =
           await channel.invokeMethod<bool>('vibrate', pattern.wireName) ??
           false;
-      if (!started && identical(_activeOwner, owner)) {
+      if (!started && _vibrateId == id) {
         _activeOwner = null;
       }
       return started;
     } on MissingPluginException {
-      if (identical(_activeOwner, owner)) _activeOwner = null;
+      if (_vibrateId == id) _activeOwner = null;
       return false;
     } on PlatformException {
-      if (identical(_activeOwner, owner)) _activeOwner = null;
+      if (_vibrateId == id) _activeOwner = null;
       return false;
     }
   }
@@ -58,6 +60,7 @@ abstract final class GranPalVibration {
   /// screen's pattern.
   static Future<void> cancel({Object? owner}) async {
     if (owner != null && !identical(_activeOwner, owner)) return;
+    _vibrateId++;
     _activeOwner = null;
     try {
       await channel.invokeMethod<void>('cancel');
@@ -70,6 +73,7 @@ abstract final class GranPalVibration {
 
   @visibleForTesting
   static void resetForTest() {
+    _vibrateId = 0;
     _activeOwner = null;
   }
 }

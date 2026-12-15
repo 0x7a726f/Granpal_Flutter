@@ -223,6 +223,7 @@ class GranPalRepository extends ChangeNotifier {
     await _database.initialize(referenceTime: now);
     await _reload();
     _loadedMedicationDay = medicationDayKey(now);
+    await _markOverdueDosesMissed();
   }
 
   /// Refreshes today's dose state when returning to the app after midnight.

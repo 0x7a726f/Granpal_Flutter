@@ -23,6 +23,7 @@ abstract final class ElderLocationService {
   static const channel = MethodChannel('granpal/location');
 
   static bool _handlerRegistered = false;
+  static int _startId = 0;
   static void Function(ElderLocationFix fix)? _onLocation;
 
   static void _ensureHandlerRegistered() {
@@ -72,6 +73,7 @@ abstract final class ElderLocationService {
     bool requestPermission = true,
   }) async {
     _ensureHandlerRegistered();
+    final id = ++_startId;
     _onLocation = onLocation;
     try {
       final started =
@@ -79,21 +81,22 @@ abstract final class ElderLocationService {
             'requestPermission': requestPermission,
           }) ??
           false;
-      if (!started && identical(_onLocation, onLocation)) {
+      if (!started && _startId == id) {
         _onLocation = null;
       }
       return started;
     } on MissingPluginException {
-      if (identical(_onLocation, onLocation)) _onLocation = null;
+      if (_startId == id) _onLocation = null;
       return false;
     } on PlatformException {
-      if (identical(_onLocation, onLocation)) _onLocation = null;
+      if (_startId == id) _onLocation = null;
       return false;
     }
   }
 
   /// Stops receiving GPS updates.
   static Future<void> stop() async {
+    _startId++;
     _onLocation = null;
     try {
       await channel.invokeMethod<void>('stop');
@@ -106,6 +109,7 @@ abstract final class ElderLocationService {
 
   @visibleForTesting
   static void resetForTest() {
+    _startId = 0;
     _onLocation = null;
     _handlerRegistered = false;
     channel.setMethodCallHandler(null);

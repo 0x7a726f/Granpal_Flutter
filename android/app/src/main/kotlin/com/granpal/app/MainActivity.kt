@@ -36,6 +36,8 @@ class MainActivity : FlutterActivity() {
     private var pendingLocationPermissionResult: MethodChannel.Result? = null
     private var geocodeExecutor: ExecutorService? = null
     private var geocodeGeneration = 0
+    private var lastRequestedLat: Double? = null
+    private var lastRequestedLon: Double? = null
     private var textToSpeech: TextToSpeech? = null
     private var ttsReady = false
     private var ttsInitializing = false
@@ -226,7 +228,8 @@ class MainActivity : FlutterActivity() {
             val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED } ||
                 hasLocationPermission()
             if (granted) {
-                callback?.success(registerLocationProviders())
+                val started = if (!isDestroyed) registerLocationProviders() else false
+                callback?.success(started)
             } else {
                 Log.d(LOCATION_TAG, "location permission denied")
                 callback?.success(false)
@@ -296,9 +299,9 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun stopLocationUpdates() {
-        pendingLocationPermissionResult?.success(false)
-        pendingLocationPermissionResult = null
         geocodeGeneration++
+        lastRequestedLat = null
+        lastRequestedLon = null
         val listener = locationListener ?: return
         locationListener = null
         val manager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
@@ -314,6 +317,9 @@ class MainActivity : FlutterActivity() {
         val lat = location.latitude
         val lon = location.longitude
         if (!lat.isFinite() || !lon.isFinite()) return
+        if (lastRequestedLat == lat && lastRequestedLon == lon) return
+        lastRequestedLat = lat
+        lastRequestedLon = lon
         val generation = ++geocodeGeneration
         val fallbackLabel = String.format(Locale.US, "%.4f, %.4f", lat, lon)
         Log.d(LOCATION_TAG, "fix lat=$lat lon=$lon")
@@ -418,10 +424,10 @@ class MainActivity : FlutterActivity() {
                 amplitudes = intArrayOf(0, 200, 0, 200, 0, 200),
                 urgent = true,
             )
-            // Stronger, longer max-amplitude bursts for the red last 5 seconds of E2.
+            // Stronger, longer max-amplitude bursts across the red last 5 seconds of E2 (~4.8 s).
             "fallCheckUrgent" -> VibrationSpec(
-                timings = longArrayOf(0, 450, 120, 450, 120, 450, 120, 450),
-                amplitudes = intArrayOf(0, 255, 0, 255, 0, 255, 0, 255),
+                timings = longArrayOf(0, 650, 200, 650, 200, 650, 200, 650, 200, 650, 200, 550),
+                amplitudes = intArrayOf(0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255),
                 urgent = true,
             )
             // Two gentle pulses when E4 medication reminder opens.
@@ -574,6 +580,8 @@ class MainActivity : FlutterActivity() {
         getSystemVibrator()?.cancel()
         vibrationChannel?.setMethodCallHandler(null)
         vibrationChannel = null
+        pendingLocationPermissionResult?.success(false)
+        pendingLocationPermissionResult = null
         stopLocationUpdates()
         geocodeExecutor?.shutdownNow()
         geocodeExecutor = null

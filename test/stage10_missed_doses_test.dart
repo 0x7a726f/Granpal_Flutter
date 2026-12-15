@@ -139,6 +139,38 @@ void main() {
       );
       expect(dec10VitaminD.single.wasMissed, isFalse);
     });
+
+    test('reopening the app after 60 minutes immediately marks overdue dose missed and logs C10 alert', () async {
+      final db = InMemoryGranPalDatabase();
+      // First session at 14:30 saves Vitamin D as pending.
+      final first = GranPalRepository(
+        db,
+        clock: () => DateTime(2026, 12, 10, 14, 30),
+      );
+      await first.initialize();
+      first.dispose();
+
+      // Reopen at 15:30 (90 min past 14:00) without waiting for a clock tick.
+      final reopened = GranPalRepository(
+        db,
+        clock: () => DateTime(2026, 12, 10, 15, 30),
+      );
+      addTearDown(reopened.dispose);
+      await reopened.initialize();
+
+      final vitaminD = reopened.activeMedications.singleWhere(
+        (m) => m.id == 'med_vitamin_d',
+      );
+      expect(vitaminD.todayStatus, MedicationStatus.missed);
+      expect(
+        reopened.activeElderAlerts.where(
+          (alert) =>
+              alert.id == 'alert_missed_med_vitamin_d_20261210' &&
+              alert.type == AlertType.missedMedication,
+        ),
+        hasLength(1),
+      );
+    });
   });
 
   group('Missed doses UI and Demo Controls (Stage 10A)', () {
