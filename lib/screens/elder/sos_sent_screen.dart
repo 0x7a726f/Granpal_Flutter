@@ -100,6 +100,8 @@ class _SosSentScreenState extends State<SosSentScreen> {
               final contact = widget.repository.primaryCaregiver;
               return ElderSosDetails(
                 alert: _alert,
+                locationSharingEnabled:
+                    widget.repository.activeElder.isLocationSharingEnabled,
                 contactName: contact?.name,
                 onCallContact: _cancelling || contact?.phoneNumber == null
                     ? null

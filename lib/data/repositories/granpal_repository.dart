@@ -641,7 +641,7 @@ class GranPalRepository extends ChangeNotifier {
           ? 'Answered “I need help” after a possible fall.'
           : 'Held the SOS button for 2 seconds.',
       timestamp: now,
-      location: elder.lastKnownLocation,
+      location: _sharedLocation(elder),
       isActive: true,
       deliveries: deliveries,
     );
@@ -693,13 +693,18 @@ class GranPalRepository extends ChangeNotifier {
       title: '${elder.name} is OK',
       subtitle: 'He answered “I’m OK”',
       timestamp: _clock(),
-      location: elder.lastKnownLocation,
+      location: _sharedLocation(elder),
       isActive: false,
     );
     await _database.upsertAlert(alert);
     await _reload();
     return alert;
   }
+
+  /// The location an alert may carry: none while the elder's location
+  /// sharing is off, so E1's "Your location is private" holds for alerts too.
+  LocationSnapshot? _sharedLocation(Person elder) =>
+      elder.isLocationSharingEnabled ? elder.lastKnownLocation : null;
 
   /// Caregiver acknowledges / dismisses an active emergency alert banner (C5).
   Future<void> acknowledgeAlert(String alertId) async {

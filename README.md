@@ -151,7 +151,8 @@ flutter build apk --release
 - **SOS progress ring.** While SOS is held, a white ring fills over the two seconds as well as the darker circle and **Keep holding**. Figma has no ring; it shows how long is left.
 - **SOS text at large font sizes.** "SOS / Hold 2 seconds" shrinks to stay inside the circle at the largest Android font sizes.
 - **View active SOS on E1.** E1 shows this button while an alert is open, so Grandpa can return to **SOS sent**. Figma has no such state.
-- **Back on SOS sent.** Like Figma, there is no Back arrow. Android's Back gesture still returns to E1 with the alert open, and the delivery statuses keep updating.
+- **Back on SOS sent.** Like Figma, there is no Back arrow. Android's Back gesture still returns to E1 with the alert open, and the delivery statuses keep updating, also after the app is closed and opened again.
+- **SOS with location sharing off.** An SOS or a fall answer carries Grandpa's location only while his location sharing is on, so E1's "Your location is private" also holds in an emergency. SOS sent then shows "Location not shared / Location sharing is off." Figma only shows the shared location. No screen turns sharing off yet; the rule is covered by tests.
 - **Simulations are labelled.** The 112 button says **Call 112 (simulation)** and the delivery card says "Notified · simulated". Figma says **Call 112** and "Notified".
 - **Who is alerted on E2.** Under the countdown, E2 adds "If you do not answer, we will alert Maria and Nikos." Figma shows only the countdown.
 - **Accessible SOS.** A screen reader or keyboard can activate SOS through a confirmation dialog, because a two-second hold is hard with those tools. Figma has only the hold.

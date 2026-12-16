@@ -585,6 +585,32 @@ void main() {
       },
     );
 
+    test('alerts carry the location only while sharing is on', () async {
+      final db = InMemoryGranPalDatabase();
+      final repo = GranPalRepository(db, clock: () => fixedNow);
+      await repo.initialize();
+
+      // Sharing on (the seed): SOS and "I'm OK" carry the last place.
+      final place = repo.activeElder.lastKnownLocation;
+      expect(place, isNotNull);
+      final sharedSos = await repo.triggerSos();
+      expect(sharedSos.location, place);
+      await repo.cancelActiveSos();
+      expect((await repo.recordFallCheckOk()).location, place);
+
+      // Sharing off: the place stays saved, but no alert carries it.
+      await db.upsertPerson(
+        repo.activeElder.copyWith(isLocationSharingEnabled: false),
+      );
+      final privateRepo = GranPalRepository(db, clock: () => fixedNow);
+      await privateRepo.initialize();
+      expect(privateRepo.activeElder.lastKnownLocation, place);
+      final privateSos = await privateRepo.triggerSos();
+      expect(privateSos.location, isNull);
+      await privateRepo.cancelActiveSos();
+      expect((await privateRepo.recordFallCheckOk()).location, isNull);
+    });
+
     test(
       'location and settings updates work and safety alerts stay on',
       () async {

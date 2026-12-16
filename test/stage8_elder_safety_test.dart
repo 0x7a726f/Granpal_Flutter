@@ -355,6 +355,79 @@ void main() {
     expect(find.text('Seen'), findsNWidgets(2));
   });
 
+  testWidgets('receipts of an open SOS resume when the app reopens', (
+    tester,
+  ) async {
+    // The app was closed (force-stop) while the receipts were still on
+    // Sending: the saved SOS is open and nothing is advancing it.
+    final database = InMemoryGranPalDatabase();
+    await database.initialize(referenceTime: _now);
+    await database.saveSettings(const AppSettings(selectedRole: AppRole.elder));
+    final caregivers = await database.getCaregivers(elderId: 'grandpa');
+    await database.upsertAlert(
+      AlertEvent(
+        id: 'alert_open_sos',
+        elderId: 'grandpa',
+        type: AlertType.sosSent,
+        tone: AlertTone.danger,
+        title: 'Grandpa needs help',
+        subtitle: 'Emergency SOS sent by Grandpa',
+        timestamp: _now,
+        isActive: true,
+        deliveries: [
+          for (final caregiver in caregivers)
+            if (!caregiver.isPendingInvitation)
+              AlertDeliveryReceipt(
+                caregiverId: caregiver.id,
+                caregiverName: caregiver.name,
+                caregiverInitial: caregiver.initial,
+                relationship: caregiver.relationship,
+                status: DeliveryStatus.sending,
+              ),
+        ],
+      ),
+    );
+
+    await _launchAsElder(tester, storage: database);
+    // E1 opens as usual; E5 is not opened.
+    expect(find.text('View active SOS'), findsOneWidget);
+    expect(find.text('Help is on the way'), findsNothing);
+
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    final alert = await _activeAlert(database);
+    expect(alert.id, 'alert_open_sos');
+    expect(alert.deliveries, isNotEmpty);
+    expect(
+      alert.deliveries.every(
+        (receipt) => receipt.status == DeliveryStatus.seen,
+      ),
+      isTrue,
+    );
+  });
+
+  testWidgets('with location sharing off, SOS sends no location', (
+    tester,
+  ) async {
+    final database = InMemoryGranPalDatabase();
+    await database.initialize(referenceTime: _now);
+    final grandpa = (await database.getPeople()).singleWhere(
+      (person) => person.id == 'grandpa',
+    );
+    await database.upsertPerson(
+      grandpa.copyWith(isLocationSharingEnabled: false),
+    );
+
+    await _launchAsElder(tester, storage: database);
+    expect(find.text('Location sharing is off'), findsOneWidget);
+    await _holdSos(tester);
+
+    expect(find.text('Location not shared'), findsOneWidget);
+    expect(find.text('Location sharing is off.'), findsOneWidget);
+    expect(find.text('Your location was shared'), findsNothing);
+    expect((await _activeAlert(database)).location, isNull);
+  });
+
   testWidgets('E2 and E5 put the urgent action first, as in Figma', (
     tester,
   ) async {

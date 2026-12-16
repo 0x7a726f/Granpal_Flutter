@@ -81,12 +81,22 @@ class _GranPalAppState extends State<GranPalApp> {
       if (!mounted) return;
       _syncLocationTracking();
       _syncFallDetection();
+      _resumeOpenSosDelivery();
     });
     _lifecycle = AppLifecycleListener(
       onResume: _onAppResumed,
       onPause: _onAppPaused,
     );
     _scheduleClockTick();
+  }
+
+  /// An SOS still open from before the app was closed (for example by a
+  /// force-stop) keeps its receipts moving to Seen at start-up, without
+  /// waiting for E5 to be opened again.
+  void _resumeOpenSosDelivery() {
+    if (_repository.activeEmergencyAlert case final open?) {
+      _deliveries.start(open.id);
+    }
   }
 
   @override

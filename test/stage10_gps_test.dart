@@ -5,7 +5,6 @@ import 'package:geocoding/geocoding.dart' show Placemark;
 import 'package:granpal/data/data.dart';
 import 'package:granpal/main.dart';
 import 'package:granpal/services/elder_location_service.dart';
-import 'package:granpal/widgets/molecules/granpal_map_card.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _FakeLocationEngine implements LocationEngine {
@@ -75,12 +74,7 @@ Future<void> _chooseDemoAction(WidgetTester tester, String label) async {
 }
 
 void main() {
-  setUp(() {
-    GranPalMapCard.tileSource = MapTileSource.none;
-  });
-
   tearDown(() {
-    GranPalMapCard.tileSource = MapTileSource.openStreetMap;
     ElderLocationService.resetForTest();
   });
 

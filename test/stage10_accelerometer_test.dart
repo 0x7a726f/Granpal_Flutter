@@ -9,7 +9,6 @@ import 'package:granpal/screens/elder/medication_reminder_screen.dart';
 import 'package:granpal/screens/elder/sos_sent_screen.dart';
 import 'package:granpal/services/fall_detector.dart';
 import 'package:granpal/widgets/atoms/sos_hold_button.dart';
-import 'package:granpal/widgets/molecules/granpal_map_card.dart';
 import 'package:granpal/widgets/organisms/granpal_action_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -112,12 +111,7 @@ void _sendLifecycle(WidgetTester tester, List<AppLifecycleState> states) {
 }
 
 void main() {
-  setUp(() {
-    GranPalMapCard.tileSource = MapTileSource.none;
-  });
-
   tearDown(() {
-    GranPalMapCard.tileSource = MapTileSource.openStreetMap;
     FallDetectionService.resetForTest();
   });
 
