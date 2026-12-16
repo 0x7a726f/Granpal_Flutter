@@ -585,6 +585,40 @@ void main() {
       },
     );
 
+    test('Seen comes only from Maria opening an open alert', () async {
+      final repo = await createRepo();
+      final sos = await repo.triggerSos();
+      DeliveryStatus statusOf(String caregiverId) => repo
+          .activeEmergencyAlert!
+          .deliveries
+          .singleWhere((receipt) => receipt.caregiverId == caregiverId)
+          .status;
+
+      // Maria is the caregiver using this phone; Nikos keeps his status.
+      await repo.markAlertSeen(sos.id);
+      expect(statusOf('caregiver_maria'), DeliveryStatus.seen);
+      expect(statusOf('caregiver_nikos'), DeliveryStatus.sending);
+
+      // A late update from the delivery simulator never moves Seen back.
+      await repo.updateAlertDeliveries(sos.id, [
+        for (final receipt in sos.deliveries)
+          receipt.copyWith(status: DeliveryStatus.delivered),
+      ]);
+      expect(statusOf('caregiver_maria'), DeliveryStatus.seen);
+      expect(statusOf('caregiver_nikos'), DeliveryStatus.delivered);
+
+      // A closed alert keeps its receipts as they were.
+      await repo.cancelActiveSos();
+      await repo.markAlertSeen(sos.id);
+      final closed = repo.alerts.singleWhere((alert) => alert.id == sos.id);
+      expect(
+        closed.deliveries
+            .singleWhere((receipt) => receipt.caregiverId == 'caregiver_nikos')
+            .status,
+        DeliveryStatus.delivered,
+      );
+    });
+
     test('alerts carry the location only while sharing is on', () async {
       final db = InMemoryGranPalDatabase();
       final repo = GranPalRepository(db, clock: () => fixedNow);

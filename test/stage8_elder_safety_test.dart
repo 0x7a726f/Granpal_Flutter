@@ -137,18 +137,20 @@ void main() {
         DeliveryStatus.sending,
       ]);
 
-      // Figma Contact Row prototype: 1 s to Delivered, then 2 s to Seen.
+      // Figma Contact Row prototype: 1 s to Delivered. Seen is not
+      // simulated: it waits for Maria to open the alert in her role.
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
       expect(find.text('Delivered'), findsNWidgets(2));
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
-      expect(find.text('Seen'), findsNWidgets(2));
-      final seen = await _activeAlert(database);
-      expect(seen.id, started.id);
+      expect(find.text('Delivered'), findsNWidgets(2));
+      expect(find.text('Seen'), findsNothing);
+      final delivered = await _activeAlert(database);
+      expect(delivered.id, started.id);
       expect(
-        seen.deliveries.every(
-          (receipt) => receipt.status == DeliveryStatus.seen,
+        delivered.deliveries.every(
+          (receipt) => receipt.status == DeliveryStatus.delivered,
         ),
         isTrue,
       );
@@ -345,14 +347,64 @@ void main() {
     final alert = await _activeAlert(database);
     expect(
       alert.deliveries.every(
-        (receipt) => receipt.status == DeliveryStatus.seen,
+        (receipt) => receipt.status == DeliveryStatus.delivered,
       ),
       isTrue,
     );
     await tester.ensureVisible(find.text('View active SOS'));
     await tester.pumpAndSettle();
     await _tap(tester, 'View active SOS');
-    expect(find.text('Seen'), findsNWidgets(2));
+    expect(find.text('Delivered'), findsNWidgets(2));
+  });
+
+  testWidgets('Maria’s receipt turns Seen only when she opens the alert', (
+    tester,
+  ) async {
+    final database = await _launchAsElder(tester);
+    await _holdSos(tester);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('Delivered'), findsNWidgets(2));
+
+    // On the one demo phone: back to E1, then switch to Maria's role.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('GranPal'));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Switch role (keep data)');
+    await _tap(tester, AppRole.caregiver.label);
+    expect(find.text('Care dashboard'), findsOneWidget);
+    // The alert card alone is not Seen: Maria has not opened it yet.
+    expect(
+      (await _activeAlert(database)).deliveries
+          .map((receipt) => receipt.status),
+      everyElement(DeliveryStatus.delivered),
+    );
+
+    await _tap(tester, 'Grandpa needs help');
+    expect(find.text('Emergency alert'), findsOneWidget);
+    final opened = await _activeAlert(database);
+    DeliveryStatus statusOf(String caregiverId) => opened.deliveries
+        .singleWhere((receipt) => receipt.caregiverId == caregiverId)
+        .status;
+    expect(statusOf('caregiver_maria'), DeliveryStatus.seen);
+    expect(statusOf('caregiver_nikos'), DeliveryStatus.delivered);
+
+    // Back in Grandpa's role, SOS sent shows both paths.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('GranPal'));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Switch role (keep data)');
+    await _tap(tester, AppRole.elder.label);
+    await tester.ensureVisible(find.text('View active SOS'));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'View active SOS');
+    expect(find.text('Seen'), findsOneWidget);
+    expect(find.text('Delivered'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text('Delivered'), findsOneWidget);
   });
 
   testWidgets('receipts of an open SOS resume when the app reopens', (
@@ -400,7 +452,7 @@ void main() {
     expect(alert.deliveries, isNotEmpty);
     expect(
       alert.deliveries.every(
-        (receipt) => receipt.status == DeliveryStatus.seen,
+        (receipt) => receipt.status == DeliveryStatus.delivered,
       ),
       isTrue,
     );

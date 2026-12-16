@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/data.dart';
@@ -113,7 +115,10 @@ MaterialPageRoute<void> caregiverEmergencyRoute(
 /// An open or past fall/SOS shows the red Alert Banner and a red **Call
 /// Grandpa**. If Grandpa cancels while Maria is looking, the screen updates
 /// to the "False alarm" card and the call button turns green.
-class _CaregiverEmergencyScreen extends StatelessWidget {
+///
+/// Opening an open alert here is what Grandpa sees as Maria's **Seen** on
+/// SOS sent.
+class _CaregiverEmergencyScreen extends StatefulWidget {
   const _CaregiverEmergencyScreen({
     required this.repository,
     required this.alertId,
@@ -121,6 +126,29 @@ class _CaregiverEmergencyScreen extends StatelessWidget {
 
   final GranPalRepository repository;
   final String alertId;
+
+  @override
+  State<_CaregiverEmergencyScreen> createState() =>
+      _CaregiverEmergencyScreenState();
+}
+
+class _CaregiverEmergencyScreenState extends State<_CaregiverEmergencyScreen> {
+  GranPalRepository get repository => widget.repository;
+  String get alertId => widget.alertId;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_markSeen());
+  }
+
+  Future<void> _markSeen() async {
+    try {
+      await repository.markAlertSeen(alertId);
+    } on Exception {
+      // Seen is only a courtesy for Grandpa's screen; C5 works without it.
+    }
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(

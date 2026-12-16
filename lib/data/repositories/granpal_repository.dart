@@ -650,16 +650,55 @@ class GranPalRepository extends ChangeNotifier {
     return alert;
   }
 
-  /// Advances delivery receipts on E5 (Sending -> Delivered -> Seen).
+  /// Advances delivery receipts on E5 (Sending -> Delivered -> Seen). A
+  /// receipt never moves back, so a late Delivered from the simulator cannot
+  /// undo a Seen that Maria has already given.
   Future<void> updateAlertDeliveries(
     String alertId,
     List<AlertDeliveryReceipt> deliveries,
   ) async {
     final alert = _alerts.where((a) => a.id == alertId).firstOrNull;
     if (alert == null || !alert.isActive) return;
-    await _database.upsertAlert(alert.copyWith(deliveries: deliveries));
+    final merged = [
+      for (final receipt in deliveries)
+        _furthest(
+          receipt,
+          alert.deliveries
+              .where((saved) => saved.caregiverId == receipt.caregiverId)
+              .firstOrNull,
+        ),
+    ];
+    await _database.upsertAlert(alert.copyWith(deliveries: merged));
     await _reload();
   }
+
+  /// The caregiver using this phone (Maria) has opened the alert (C5): her
+  /// receipt on Grandpa's SOS sent screen turns Seen. Only open alerts have
+  /// receipts that still matter; other caregivers keep their status.
+  Future<void> markAlertSeen(String alertId) async {
+    final alert = _alerts.where((a) => a.id == alertId).firstOrNull;
+    final me = activeElderCaregivers.where((c) => c.isCurrentUser).firstOrNull;
+    if (alert == null || !alert.isActive || me == null) return;
+    final receipts = alert.deliveries;
+    if (!receipts.any(
+      (r) => r.caregiverId == me.id && r.status != DeliveryStatus.seen,
+    )) {
+      return;
+    }
+    await updateAlertDeliveries(alertId, [
+      for (final receipt in receipts)
+        receipt.caregiverId == me.id
+            ? receipt.copyWith(status: DeliveryStatus.seen)
+            : receipt,
+    ]);
+  }
+
+  static AlertDeliveryReceipt _furthest(
+    AlertDeliveryReceipt next,
+    AlertDeliveryReceipt? saved,
+  ) => saved != null && saved.status.index > next.status.index
+      ? next.copyWith(status: saved.status)
+      : next;
 
   /// Elder confirms 'Yes, I’m fine' on E5a -> closes active SOS and logs cancellation.
   Future<void> cancelActiveSos({String? alertId}) async {

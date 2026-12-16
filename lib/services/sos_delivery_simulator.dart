@@ -6,19 +6,20 @@ import '../data/data.dart';
 
 /// Stand-in for SOS delivery to the caregivers' phones (the plan simulates
 /// only this and the 112 call). It moves each receipt from Sending to
-/// Delivered after [firstStep], then to Seen after [secondStep], like the
-/// Figma Contact Row prototype. It keeps running when E5 is closed, so a
-/// receipt never stays on Sending.
+/// Delivered after [deliveryDelay], like the Figma Contact Row prototype. It
+/// keeps running when E5 is closed, so a receipt never stays on Sending.
+///
+/// Seen is never simulated: Maria's receipt turns Seen only when she opens
+/// the alert in her role ([GranPalRepository.markAlertSeen] on C5). Nikos is
+/// not in the demo, so his receipt stays Delivered.
 class SosDeliverySimulator extends ChangeNotifier {
   SosDeliverySimulator(
     this._repository, {
-    this.firstStep = const Duration(seconds: 1),
-    this.secondStep = const Duration(seconds: 2),
+    this.deliveryDelay = const Duration(seconds: 1),
   });
 
   final GranPalRepository _repository;
-  final Duration firstStep;
-  final Duration secondStep;
+  final Duration deliveryDelay;
 
   Timer? _timer;
   Future<void>? _write;
@@ -55,14 +56,11 @@ class SosDeliverySimulator extends ChangeNotifier {
     final alert = _alert;
     if (alert == null ||
         !alert.isActive ||
-        alert.deliveries.every((r) => r.status == DeliveryStatus.seen)) {
+        !alert.deliveries.any((r) => r.status == DeliveryStatus.sending)) {
       _timer = null;
       return;
     }
-    final stillSending = alert.deliveries.any(
-      (receipt) => receipt.status == DeliveryStatus.sending,
-    );
-    _timer = Timer(stillSending ? firstStep : secondStep, () {
+    _timer = Timer(deliveryDelay, () {
       _write = _advance(alert.id);
     });
   }
@@ -73,11 +71,9 @@ class SosDeliverySimulator extends ChangeNotifier {
     final next = [
       for (final receipt in alert.deliveries)
         receipt.copyWith(
-          status: switch (receipt.status) {
-            DeliveryStatus.sending => DeliveryStatus.delivered,
-            DeliveryStatus.delivered ||
-            DeliveryStatus.seen => DeliveryStatus.seen,
-          },
+          status: receipt.status == DeliveryStatus.sending
+              ? DeliveryStatus.delivered
+              : receipt.status,
         ),
     ];
     try {
