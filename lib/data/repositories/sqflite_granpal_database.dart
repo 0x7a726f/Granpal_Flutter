@@ -79,7 +79,16 @@ class SqfliteGranPalDatabase implements GranPalDatabase {
       final medications = await transaction.query('medications');
       final batch = transaction.batch();
       for (final row in medications) {
-        final medication = rollMedicationToDay(Medication.fromMap(row), now);
+        final previous = Medication.fromMap(row);
+        final missed = missedDoseConfirmationForDay(previous, lastDay);
+        if (missed != null) {
+          batch.insert(
+            'dose_confirmations',
+            _confirmationRow(missed),
+            conflictAlgorithm: ConflictAlgorithm.ignore,
+          );
+        }
+        final medication = rollMedicationToDay(previous, now);
         batch.update(
           'medications',
           medication.toMap(),

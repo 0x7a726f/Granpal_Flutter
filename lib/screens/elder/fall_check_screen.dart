@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/seed/granpal_seed_data.dart';
+import '../../services/text_to_speech.dart';
+import '../../services/vibration.dart';
 import '../../theme/theme.dart';
 import '../../widgets/atoms/granpal_action_button.dart';
 import '../../widgets/atoms/granpal_status_icon.dart';
@@ -17,10 +19,27 @@ enum FallResponse { okay, help, timedOut }
 /// E2 (Figma 182:6700) enters from the demo trigger and will also serve the
 /// sensor trigger. With no answer in 20 seconds the caregivers are alerted.
 class FallCheckScreen extends StatefulWidget {
-  const FallCheckScreen({super.key, this.alertRecipients});
+  const FallCheckScreen({
+    super.key,
+    this.alertRecipients,
+    this.voicePromptsEnabled = true,
+    this.vibrationEnabled = true,
+  });
+
+  /// Spoken safety check prompt used when C8 **Voice prompts** is enabled.
+  static String spokenPrompt(String? alertRecipients) => alertRecipients == null
+      ? 'Possible fall detected. Are you okay? Say I’m OK or Help.'
+      : 'Possible fall detected. Are you okay? Say I’m OK or Help. '
+            'If you do not answer, we will alert $alertRecipients.';
 
   /// Who is alerted when time runs out, e.g. "Maria and Nikos".
   final String? alertRecipients;
+
+  /// Mirrors Grandpa's C8 **Voice prompts** preference.
+  final bool voicePromptsEnabled;
+
+  /// Mirrors Grandpa's C8 **Vibration** preference.
+  final bool vibrationEnabled;
 
   @override
   State<FallCheckScreen> createState() => _FallCheckScreenState();
@@ -40,6 +59,19 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.voicePromptsEnabled) {
+      unawaited(
+        TextToSpeech.speak(
+          FallCheckScreen.spokenPrompt(widget.alertRecipients),
+          owner: this,
+        ),
+      );
+    }
+    if (widget.vibrationEnabled) {
+      unawaited(
+        GranPalVibration.vibrate(VibrationPattern.fallCheck, owner: this),
+      );
+    }
     _countdown = Timer.periodic(const Duration(seconds: 1), (timer) {
       final remaining =
           GranPalDemoConstants.fallCheckCountdown.inSeconds - timer.tick;
@@ -47,6 +79,15 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
         _finish(FallResponse.timedOut);
       } else {
         setState(() => _secondsRemaining = remaining);
+        if (remaining == GranPalCountdown.urgentFrom &&
+            widget.vibrationEnabled) {
+          unawaited(
+            GranPalVibration.vibrate(
+              VibrationPattern.fallCheckUrgent,
+              owner: this,
+            ),
+          );
+        }
       }
     });
   }
@@ -54,6 +95,8 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
   @override
   void dispose() {
     _countdown.cancel();
+    unawaited(TextToSpeech.stop(owner: this));
+    unawaited(GranPalVibration.cancel(owner: this));
     super.dispose();
   }
 
@@ -61,6 +104,8 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
     if (_finished) return;
     _finished = true;
     _countdown.cancel();
+    unawaited(TextToSpeech.stop(owner: this));
+    unawaited(GranPalVibration.cancel(owner: this));
     final navigator = Navigator.of(context);
     final voiceReply = _voiceReply;
     if (voiceReply != null && voiceReply.isActive) {
@@ -71,6 +116,7 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
 
   Future<void> _openVoiceReply() async {
     if (_finished || _voiceReply != null) return;
+    unawaited(TextToSpeech.stop(owner: this));
     final route = DialogRoute<FallResponse>(
       context: context,
       barrierColor: DialogTheme.of(context).barrierColor,

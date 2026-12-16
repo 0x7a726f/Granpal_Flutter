@@ -15,6 +15,8 @@ import 'screens/elder/sos_sent_screen.dart';
 import 'screens/shared/demo_controls.dart';
 import 'screens/shared/contact_actions.dart';
 import 'screens/shared/role_selection_screen.dart';
+import 'services/elder_location_service.dart';
+import 'services/fall_detector.dart';
 import 'services/sos_delivery_simulator.dart';
 import 'theme/theme.dart';
 import 'widgets/organisms/granpal_action_dialog.dart';
@@ -42,54 +44,265 @@ class GranPalApp extends StatefulWidget {
 }
 
 class _GranPalAppState extends State<GranPalApp> {
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   late final GranPalRepository _repository;
   late final SosDeliverySimulator _deliveries;
   late final Future<void> _loaded;
   late final AppLifecycleListener _lifecycle;
   late final DateTime Function() _clock;
-  Timer? _midnightTimer;
-  bool _safetyFlowOpen = false;
+  Timer? _clockTimer;
+  DateTime? _lastClockTick;
+  bool _fallCheckOpen = false;
+  bool _sosScreenOpen = false;
+  Route<void>? _sosRoute;
+  bool _appPaused = false;
+  bool _locationTrackingActive = false;
+  AppRole? _locationTrackingRole;
+  AppRole? _locationAttemptedRole;
+  bool _locationPermissionRequested = false;
+  (double, double)? _lastRawLocationFix;
+  bool _fallDetectionActive = false;
+  bool _fallDetectionAttempted = false;
+  int _fallDetectionStartSeq = 0;
 
   @override
   void initState() {
     super.initState();
     _clock = widget.clock ?? DateTime.now;
+    _lastClockTick = _clock();
     _repository = GranPalRepository(
       widget.database ?? InMemoryGranPalDatabase(),
       clock: _clock,
     );
+    _repository.addListener(_syncLocationTracking);
+    _repository.addListener(_syncFallDetection);
     _deliveries = SosDeliverySimulator(_repository);
-    _loaded = _repository.initialize();
-    _lifecycle = AppLifecycleListener(onResume: _checkMedicationDay);
-    _scheduleMidnightRefresh();
+    _loaded = _repository.initialize().then((_) {
+      if (!mounted) return;
+      _syncLocationTracking();
+      _syncFallDetection();
+    });
+    _lifecycle = AppLifecycleListener(
+      onResume: _onAppResumed,
+      onPause: _onAppPaused,
+    );
+    _scheduleClockTick();
   }
 
   @override
   void dispose() {
-    _midnightTimer?.cancel();
+    _clockTimer?.cancel();
     _lifecycle.dispose();
+    _repository.removeListener(_syncLocationTracking);
+    _repository.removeListener(_syncFallDetection);
+    unawaited(_stopLocationTracking());
+    unawaited(_stopFallDetection());
     _deliveries.dispose();
     _repository.dispose();
     super.dispose();
   }
 
-  void _scheduleMidnightRefresh() {
-    _midnightTimer?.cancel();
+  void _scheduleClockTick({bool forceFullMinute = false}) {
+    _clockTimer?.cancel();
     final now = _clock();
-    final midnight = now.isUtc
-        ? DateTime.utc(now.year, now.month, now.day + 1)
-        : DateTime(now.year, now.month, now.day + 1);
-    _midnightTimer = Timer(midnight.difference(now), _checkMedicationDay);
+    final delay = forceFullMinute
+        ? const Duration(minutes: 1)
+        : _delayUntilNextMinute(now);
+    _clockTimer = Timer(delay, _onClockTick);
   }
 
-  void _checkMedicationDay() {
-    unawaited(_refreshForNewDay());
-    _scheduleMidnightRefresh();
+  static Duration _delayUntilNextMinute(DateTime now) {
+    final nextMinute = now.isUtc
+        ? DateTime.utc(now.year, now.month, now.day, now.hour, now.minute + 1)
+        : DateTime(now.year, now.month, now.day, now.hour, now.minute + 1);
+    final delay = nextMinute.difference(now);
+    return delay > Duration.zero ? delay : const Duration(minutes: 1);
   }
 
-  Future<void> _refreshForNewDay() async {
+  void _onClockTick() {
+    final now = _clock();
+    if (now == _lastClockTick) {
+      // Avoid tight reschedules when a test passes a frozen clock near :59.
+      _scheduleClockTick(forceFullMinute: true);
+      return;
+    }
+    _lastClockTick = now;
+    unawaited(_refreshForClock());
+    _scheduleClockTick();
+  }
+
+  void _onAppPaused() {
+    _appPaused = true;
+    _clockTimer?.cancel();
+    _clockTimer = null;
+    unawaited(_stopLocationTracking());
+    unawaited(_stopFallDetection());
+  }
+
+  void _onAppResumed() {
+    _appPaused = false;
+    _locationAttemptedRole = null;
+    _fallDetectionAttempted = false;
+    _lastClockTick = _clock();
+    unawaited(_refreshForClock());
+    _scheduleClockTick();
+    _syncLocationTracking();
+    _syncFallDetection();
+  }
+
+  void _syncFallDetection() {
+    if (!mounted || !_repository.isLoaded) return;
+    if (_appPaused || _repository.selectedRole != AppRole.elder) {
+      _fallDetectionAttempted = false;
+      unawaited(_stopFallDetection());
+      return;
+    }
+
+    if (_fallDetectionActive || _fallDetectionAttempted) return;
+    _fallDetectionAttempted = true;
+    unawaited(_startFallDetection());
+  }
+
+  Future<void> _startFallDetection() async {
+    final seq = ++_fallDetectionStartSeq;
+    final started = await FallDetectionService.start(
+      onFallDetected: _handleFallDetected,
+    );
+    if (!mounted) {
+      if (started) unawaited(FallDetectionService.stop());
+      return;
+    }
+    if (_appPaused || _repository.selectedRole != AppRole.elder) {
+      if (started) unawaited(FallDetectionService.stop());
+      _fallDetectionActive = false;
+      return;
+    }
+    if (seq != _fallDetectionStartSeq) return;
+    _fallDetectionActive = started;
+  }
+
+  Future<void> _stopFallDetection() async {
+    _fallDetectionStartSeq++;
+    final wasActive = _fallDetectionActive;
+    _fallDetectionActive = false;
+    if (wasActive) {
+      await FallDetectionService.stop();
+    }
+  }
+
+  void _handleFallDetected() {
+    if (!mounted ||
+        _appPaused ||
+        !_repository.isLoaded ||
+        _repository.selectedRole != AppRole.elder) {
+      return;
+    }
+    unawaited(_openSafetyFlow(checkForFall: true));
+  }
+
+  void _syncLocationTracking() {
+    if (!mounted || !_repository.isLoaded) return;
+    final role = _repository.selectedRole;
+    final sharing = _repository.activeElder.isLocationSharingEnabled;
+    if (_appPaused || role == null || !sharing) {
+      if (role == null) {
+        _locationPermissionRequested = false;
+        _lastRawLocationFix = null;
+      }
+      _locationAttemptedRole = null;
+      unawaited(_stopLocationTracking());
+      return;
+    }
+
+    if (_locationTrackingActive && _locationTrackingRole == role) return;
+    if (_locationAttemptedRole == role) return;
+
+    final requestPermission =
+        role == AppRole.elder && !_locationPermissionRequested;
+    if (role == AppRole.elder) {
+      _locationPermissionRequested = true;
+    }
+    _locationAttemptedRole = role;
+    if (_locationTrackingActive && !requestPermission) {
+      _locationTrackingRole = role;
+      return;
+    }
+    unawaited(_startLocationTracking(role, requestPermission));
+  }
+
+  Future<void> _startLocationTracking(
+    AppRole role,
+    bool requestPermission,
+  ) async {
+    final started = await ElderLocationService.start(
+      requestPermission: requestPermission,
+      onLocation: _handleLocationFix,
+    );
+    if (!mounted) {
+      if (started) unawaited(ElderLocationService.stop());
+      return;
+    }
+    if (_appPaused ||
+        _repository.selectedRole != role ||
+        !_repository.activeElder.isLocationSharingEnabled) {
+      if (started) unawaited(ElderLocationService.stop());
+      _locationTrackingActive = false;
+      _locationTrackingRole = null;
+      return;
+    }
+    _locationTrackingActive = started;
+    _locationTrackingRole = started ? role : null;
+  }
+
+  Future<void> _stopLocationTracking() async {
+    final wasActive = _locationTrackingActive || _locationTrackingRole != null;
+    _locationTrackingActive = false;
+    _locationTrackingRole = null;
+    if (wasActive) {
+      await ElderLocationService.stop();
+    }
+  }
+
+  void _handleLocationFix(ElderLocationFix fix) {
+    if (!mounted || _appPaused || !_repository.isLoaded) return;
+    final role = _repository.selectedRole;
+    if (role == null || !_repository.activeElder.isLocationSharingEnabled) {
+      return;
+    }
+    final coords = (fix.latitude, fix.longitude);
+    if (role == AppRole.caregiver && _lastRawLocationFix == null) {
+      // Opening Caregiver directly keeps seeded Athens demo data until the
+      // coordinates actually move (for example in the emulator Location panel).
+      _lastRawLocationFix = coords;
+      return;
+    }
+    if (_lastRawLocationFix == coords) return;
+    _lastRawLocationFix = coords;
+    unawaited(
+      _saveElderLocation(
+        LocationSnapshot(
+          label: fix.label,
+          latitude: fix.latitude,
+          longitude: fix.longitude,
+          updatedAt: _clock(),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _saveElderLocation(LocationSnapshot snapshot) async {
     try {
-      await _repository.refreshForNewDay();
+      await _repository.updateActiveElderLocation(snapshot);
+    } on Exception catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(exception: error, stack: stack, library: 'GranPal'),
+      );
+    }
+  }
+
+  Future<void> _refreshForClock() async {
+    try {
+      await _repository.refreshForClock();
     } on Exception catch (error, stack) {
       FlutterError.reportError(
         FlutterErrorDetails(exception: error, stack: stack, library: 'GranPal'),
@@ -112,7 +325,7 @@ class _GranPalAppState extends State<GranPalApp> {
             await _repository.resetDemoData();
           }
         case DemoAction.fall:
-          await _openSafetyFlow(context, checkForFall: true);
+          await _openSafetyFlow(checkForFall: true);
         case DemoAction.medication:
           await _repository.refreshForNewDay();
           if (!context.mounted) return;
@@ -126,6 +339,18 @@ class _GranPalAppState extends State<GranPalApp> {
           }
         case DemoAction.caregiverAlert:
           await _repository.triggerSos(initialStatus: DeliveryStatus.delivered);
+        case DemoAction.missNextDose:
+          final missed = await _repository.missNextDose();
+          if (missed == null && context.mounted) {
+            await showDialog<bool>(
+              context: context,
+              builder: (_) => const GranPalActionDialog<bool>(
+                title: 'No doses left to miss',
+                message: 'Every scheduled dose today is already confirmed or missed.',
+                choices: [(label: 'Close', value: true)],
+              ),
+            );
+          }
         case DemoAction.designGallery:
           await Navigator.of(context).push<void>(
             MaterialPageRoute(builder: (_) => const DesignGalleryScreen()),
@@ -150,27 +375,27 @@ class _GranPalAppState extends State<GranPalApp> {
     }
   }
 
-  Future<void> _openSafetyFlow(
-    BuildContext context, {
-    bool checkForFall = false,
-  }) async {
-    if (_safetyFlowOpen ||
-        _repository.selectedRole != AppRole.elder ||
-        ModalRoute.isCurrentOf(context) != true) {
+  Future<void> _openSafetyFlow({bool checkForFall = false}) async {
+    final navigator = _navigatorKey.currentState;
+    if (navigator == null || _repository.selectedRole != AppRole.elder) {
       return;
     }
 
-    _safetyFlowOpen = true;
-    try {
-      final navigator = Navigator.of(context);
+    if (checkForFall) {
+      if (_fallCheckOpen) return;
+      _fallCheckOpen = true;
       AlertEvent? alert;
-      if (checkForFall) {
+      try {
         final response = await navigator.push<FallResponse>(
           MaterialPageRoute(
-            builder: (_) => FallCheckScreen(alertRecipients: _alertRecipients),
+            builder: (_) => FallCheckScreen(
+              alertRecipients: _alertRecipients,
+              voicePromptsEnabled: _repository.settings.voicePromptsEnabled,
+              vibrationEnabled: _repository.settings.vibrationEnabled,
+            ),
           ),
         );
-        if (!context.mounted || response == null) return;
+        if (!mounted || response == null) return;
         if (response == FallResponse.okay) {
           await _repository.recordFallCheckOk();
           return;
@@ -180,38 +405,81 @@ class _GranPalAppState extends State<GranPalApp> {
               ? AlertType.possibleFallNoResponse
               : AlertType.helpRequested,
         );
+        if (!mounted) return;
+        // Receipts keep advancing after E5 is closed with Android Back.
+        _deliveries.start(alert.id);
+      } on Exception {
+        await _showSaveAlertError();
+        return;
+      } finally {
+        _fallCheckOpen = false;
+        FallDetectionService.resetDetector();
       }
 
+      if (!mounted || _repository.selectedRole != AppRole.elder) return;
+      if (_sosScreenOpen) {
+        final sosRoute = _sosRoute;
+        if (sosRoute != null && sosRoute.isActive) {
+          _navigatorKey.currentState?.popUntil(
+            (route) => route == sosRoute || route.isFirst,
+          );
+        }
+        return;
+      }
+      await _openSosScreen(alert);
+      return;
+    }
+
+    if (_sosScreenOpen || _fallCheckOpen) return;
+    await _openSosScreen(null);
+  }
+
+  Future<void> _openSosScreen(AlertEvent? alert) async {
+    final navigator = _navigatorKey.currentState;
+    if (navigator == null ||
+        _sosScreenOpen ||
+        _repository.selectedRole != AppRole.elder) {
+      return;
+    }
+
+    _sosScreenOpen = true;
+    try {
       final currentAlert =
           alert ??
           _repository.activeEmergencyAlert ??
           await _repository.triggerSos();
-      if (!context.mounted) return;
+      if (!mounted) return;
       // Receipts keep advancing after E5 is closed with Android Back.
       _deliveries.start(currentAlert.id);
-      await navigator.push<void>(
-        MaterialPageRoute(
-          builder: (_) => SosSentScreen(
-            repository: _repository,
-            deliveries: _deliveries,
-            alert: currentAlert,
-            onCallContact: _callFamily,
-          ),
+      final route = MaterialPageRoute<void>(
+        builder: (_) => SosSentScreen(
+          repository: _repository,
+          deliveries: _deliveries,
+          alert: currentAlert,
+          onCallContact: _callFamily,
         ),
       );
+      _sosRoute = route;
+      await navigator.pushAndRemoveUntil<void>(route, (r) => r.isFirst);
     } on Exception {
-      if (!context.mounted) return;
-      await showDialog<bool>(
-        context: context,
-        builder: (_) => const GranPalActionDialog(
-          title: 'Could not save the demo alert',
-          elderSized: true,
-          choices: [(label: 'Close', value: true)],
-        ),
-      );
+      await _showSaveAlertError();
     } finally {
-      _safetyFlowOpen = false;
+      _sosRoute = null;
+      _sosScreenOpen = false;
     }
+  }
+
+  Future<void> _showSaveAlertError() async {
+    final overlayContext = _navigatorKey.currentState?.overlay?.context;
+    if (!mounted || overlayContext == null || !overlayContext.mounted) return;
+    await showDialog<bool>(
+      context: overlayContext,
+      builder: (_) => const GranPalActionDialog(
+        title: 'Could not save the demo alert',
+        elderSized: true,
+        choices: [(label: 'Close', value: true)],
+      ),
+    );
   }
 
   /// "Maria and Nikos", or `null` when no caregiver is connected yet.
@@ -235,6 +503,8 @@ class _GranPalAppState extends State<GranPalApp> {
         builder: (_) => MedicationReminderScreen(
           medication: medication,
           isDue: due,
+          voicePromptsEnabled: _repository.settings.voicePromptsEnabled,
+          vibrationEnabled: _repository.settings.vibrationEnabled,
           onConfirm: () => _repository.confirmDose(medication.id),
           onLater: due
               ? () => _repository.snoozeMedication(medication.id)
@@ -254,6 +524,7 @@ class _GranPalAppState extends State<GranPalApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       title: 'GranPal',
       debugShowCheckedModeBanner: false,
       theme: GranPalTheme.light(),
@@ -287,7 +558,7 @@ class _GranPalAppState extends State<GranPalApp> {
                 onOpenReminder: (medication) =>
                     _openMedicationReminder(context, medication),
                 onCallFamily: (caregiver) => _callFamily(context, caregiver),
-                onStartSos: () => _openSafetyFlow(context),
+                onStartSos: () => _openSafetyFlow(),
               ),
             },
           );

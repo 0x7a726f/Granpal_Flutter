@@ -61,7 +61,7 @@ void main() {
     final speaker = tester.widget<GranPalActionButton>(
       find.widgetWithText(GranPalActionButton, 'Read this screen aloud'),
     );
-    expect(speaker.onPressed, isNull, reason: 'Speech comes in Stage 10.');
+    expect(speaker.onPressed, isNotNull);
 
     await _tap(tester, AppRole.caregiver.label);
     expect(find.text('Welcome!'), findsNothing);

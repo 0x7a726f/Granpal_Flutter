@@ -1,6 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- OpenStreetMap tiles for the caregiver Map Card (C1, C2, C5). -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Distinct vibration patterns for fall checks, reminders, and SOS hold. -->
+    <uses-permission android:name="android.permission.VIBRATE"/>
+    <!-- Elder GPS location updates shared with caregivers on C1, C2, and C5. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <application
         android:label="GranPal"
         android:name="${applicationName}"
@@ -42,6 +47,10 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- Required on Android 11+ (API 30+) to bind to the system text-to-speech engine. -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE"/>
         </intent>
     </queries>
 </manifest>
