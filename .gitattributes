@@ -1,0 +1,5 @@
+# Left out of the hand-in ZIP made with `git archive` (see README / todo.md
+# Stage 12): team-only instructions and GitHub's automatic checks.
+AGENTS.md export-ignore
+.gitattributes export-ignore
+.github export-ignore

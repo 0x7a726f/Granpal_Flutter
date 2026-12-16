@@ -19,6 +19,7 @@ class ElderSosDetails extends StatelessWidget {
     this.contactName,
     this.onCallContact,
     this.errorText,
+    this.locationSharingEnabled = true,
   });
 
   final AlertEvent alert;
@@ -27,6 +28,10 @@ class ElderSosDetails extends StatelessWidget {
   final VoidCallback? onCall112;
   final VoidCallback? onCancel;
   final String? errorText;
+
+  /// Whether Grandpa shares his location. When it is off the alert carries
+  /// no location, and the card says why.
+  final bool locationSharingEnabled;
 
   @override
   Widget build(BuildContext context) {
@@ -56,9 +61,11 @@ class ElderSosDetails extends StatelessWidget {
         GranPalNotifiedCard(receipts: alert.deliveries),
         const SizedBox(height: GranPalSpacing.space16),
         if (location == null)
-          const GranPalInfoCard(
+          GranPalInfoCard(
             title: 'Location not shared',
-            subtitle: 'No location is available yet.',
+            subtitle: locationSharingEnabled
+                ? 'No location is available yet.'
+                : 'Location sharing is off.',
             icon: Icons.location_off_outlined,
             largeText: true,
           )

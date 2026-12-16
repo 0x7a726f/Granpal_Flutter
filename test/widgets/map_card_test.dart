@@ -59,8 +59,16 @@ Rect _mapRect(WidgetTester tester) =>
     tester.getRect(find.byType(ClipRRect).first);
 
 void main() {
-  tearDown(() {
+  // These tests use the real map widget; its tiles come from memory, never
+  // from the internet. Other test files keep the drawn map (see
+  // `test/flutter_test_config.dart`).
+  setUp(() {
     GranPalMapCard.tileSource = MapTileSource.openStreetMap;
+    GranPalMapCard.tileProviderFactory = _CountingTileProvider.new;
+  });
+
+  tearDown(() {
+    GranPalMapCard.tileSource = MapTileSource.none;
     GranPalMapCard.tileProviderFactory = GranPalMapCard.defaultTileProvider;
   });
 

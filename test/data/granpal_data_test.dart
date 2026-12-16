@@ -585,6 +585,66 @@ void main() {
       },
     );
 
+    test('Seen comes only from Maria opening an open alert', () async {
+      final repo = await createRepo();
+      final sos = await repo.triggerSos();
+      DeliveryStatus statusOf(String caregiverId) => repo
+          .activeEmergencyAlert!
+          .deliveries
+          .singleWhere((receipt) => receipt.caregiverId == caregiverId)
+          .status;
+
+      // Maria is the caregiver using this phone; Nikos keeps his status.
+      await repo.markAlertSeen(sos.id);
+      expect(statusOf('caregiver_maria'), DeliveryStatus.seen);
+      expect(statusOf('caregiver_nikos'), DeliveryStatus.sending);
+
+      // A late update from the delivery simulator never moves Seen back.
+      await repo.updateAlertDeliveries(sos.id, [
+        for (final receipt in sos.deliveries)
+          receipt.copyWith(status: DeliveryStatus.delivered),
+      ]);
+      expect(statusOf('caregiver_maria'), DeliveryStatus.seen);
+      expect(statusOf('caregiver_nikos'), DeliveryStatus.delivered);
+
+      // A closed alert keeps its receipts as they were.
+      await repo.cancelActiveSos();
+      await repo.markAlertSeen(sos.id);
+      final closed = repo.alerts.singleWhere((alert) => alert.id == sos.id);
+      expect(
+        closed.deliveries
+            .singleWhere((receipt) => receipt.caregiverId == 'caregiver_nikos')
+            .status,
+        DeliveryStatus.delivered,
+      );
+    });
+
+    test('alerts carry the location only while sharing is on', () async {
+      final db = InMemoryGranPalDatabase();
+      final repo = GranPalRepository(db, clock: () => fixedNow);
+      await repo.initialize();
+
+      // Sharing on (the seed): SOS and "I'm OK" carry the last place.
+      final place = repo.activeElder.lastKnownLocation;
+      expect(place, isNotNull);
+      final sharedSos = await repo.triggerSos();
+      expect(sharedSos.location, place);
+      await repo.cancelActiveSos();
+      expect((await repo.recordFallCheckOk()).location, place);
+
+      // Sharing off: the place stays saved, but no alert carries it.
+      await db.upsertPerson(
+        repo.activeElder.copyWith(isLocationSharingEnabled: false),
+      );
+      final privateRepo = GranPalRepository(db, clock: () => fixedNow);
+      await privateRepo.initialize();
+      expect(privateRepo.activeElder.lastKnownLocation, place);
+      final privateSos = await privateRepo.triggerSos();
+      expect(privateSos.location, isNull);
+      await privateRepo.cancelActiveSos();
+      expect((await privateRepo.recordFallCheckOk()).location, isNull);
+    });
+
     test(
       'location and settings updates work and safety alerts stay on',
       () async {

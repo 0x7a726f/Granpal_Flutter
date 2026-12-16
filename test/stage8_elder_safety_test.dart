@@ -137,18 +137,20 @@ void main() {
         DeliveryStatus.sending,
       ]);
 
-      // Figma Contact Row prototype: 1 s to Delivered, then 2 s to Seen.
+      // Figma Contact Row prototype: 1 s to Delivered. Seen is not
+      // simulated: it waits for Maria to open the alert in her role.
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
       expect(find.text('Delivered'), findsNWidgets(2));
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
-      expect(find.text('Seen'), findsNWidgets(2));
-      final seen = await _activeAlert(database);
-      expect(seen.id, started.id);
+      expect(find.text('Delivered'), findsNWidgets(2));
+      expect(find.text('Seen'), findsNothing);
+      final delivered = await _activeAlert(database);
+      expect(delivered.id, started.id);
       expect(
-        seen.deliveries.every(
-          (receipt) => receipt.status == DeliveryStatus.seen,
+        delivered.deliveries.every(
+          (receipt) => receipt.status == DeliveryStatus.delivered,
         ),
         isTrue,
       );
@@ -345,14 +347,137 @@ void main() {
     final alert = await _activeAlert(database);
     expect(
       alert.deliveries.every(
-        (receipt) => receipt.status == DeliveryStatus.seen,
+        (receipt) => receipt.status == DeliveryStatus.delivered,
       ),
       isTrue,
     );
     await tester.ensureVisible(find.text('View active SOS'));
     await tester.pumpAndSettle();
     await _tap(tester, 'View active SOS');
-    expect(find.text('Seen'), findsNWidgets(2));
+    expect(find.text('Delivered'), findsNWidgets(2));
+  });
+
+  testWidgets('Maria’s receipt turns Seen only when she opens the alert', (
+    tester,
+  ) async {
+    final database = await _launchAsElder(tester);
+    await _holdSos(tester);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('Delivered'), findsNWidgets(2));
+
+    // On the one demo phone: back to E1, then switch to Maria's role.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('GranPal'));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Switch role (keep data)');
+    await _tap(tester, AppRole.caregiver.label);
+    expect(find.text('Care dashboard'), findsOneWidget);
+    // The alert card alone is not Seen: Maria has not opened it yet.
+    expect(
+      (await _activeAlert(database)).deliveries
+          .map((receipt) => receipt.status),
+      everyElement(DeliveryStatus.delivered),
+    );
+
+    await _tap(tester, 'Grandpa needs help');
+    expect(find.text('Emergency alert'), findsOneWidget);
+    final opened = await _activeAlert(database);
+    DeliveryStatus statusOf(String caregiverId) => opened.deliveries
+        .singleWhere((receipt) => receipt.caregiverId == caregiverId)
+        .status;
+    expect(statusOf('caregiver_maria'), DeliveryStatus.seen);
+    expect(statusOf('caregiver_nikos'), DeliveryStatus.delivered);
+
+    // Back in Grandpa's role, SOS sent shows both paths.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('GranPal'));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Switch role (keep data)');
+    await _tap(tester, AppRole.elder.label);
+    await tester.ensureVisible(find.text('View active SOS'));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'View active SOS');
+    expect(find.text('Seen'), findsOneWidget);
+    expect(find.text('Delivered'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text('Delivered'), findsOneWidget);
+  });
+
+  testWidgets('receipts of an open SOS resume when the app reopens', (
+    tester,
+  ) async {
+    // The app was closed (force-stop) while the receipts were still on
+    // Sending: the saved SOS is open and nothing is advancing it.
+    final database = InMemoryGranPalDatabase();
+    await database.initialize(referenceTime: _now);
+    await database.saveSettings(const AppSettings(selectedRole: AppRole.elder));
+    final caregivers = await database.getCaregivers(elderId: 'grandpa');
+    await database.upsertAlert(
+      AlertEvent(
+        id: 'alert_open_sos',
+        elderId: 'grandpa',
+        type: AlertType.sosSent,
+        tone: AlertTone.danger,
+        title: 'Grandpa needs help',
+        subtitle: 'Emergency SOS sent by Grandpa',
+        timestamp: _now,
+        isActive: true,
+        deliveries: [
+          for (final caregiver in caregivers)
+            if (!caregiver.isPendingInvitation)
+              AlertDeliveryReceipt(
+                caregiverId: caregiver.id,
+                caregiverName: caregiver.name,
+                caregiverInitial: caregiver.initial,
+                relationship: caregiver.relationship,
+                status: DeliveryStatus.sending,
+              ),
+        ],
+      ),
+    );
+
+    await _launchAsElder(tester, storage: database);
+    // E1 opens as usual; E5 is not opened.
+    expect(find.text('View active SOS'), findsOneWidget);
+    expect(find.text('Help is on the way'), findsNothing);
+
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    final alert = await _activeAlert(database);
+    expect(alert.id, 'alert_open_sos');
+    expect(alert.deliveries, isNotEmpty);
+    expect(
+      alert.deliveries.every(
+        (receipt) => receipt.status == DeliveryStatus.delivered,
+      ),
+      isTrue,
+    );
+  });
+
+  testWidgets('with location sharing off, SOS sends no location', (
+    tester,
+  ) async {
+    final database = InMemoryGranPalDatabase();
+    await database.initialize(referenceTime: _now);
+    final grandpa = (await database.getPeople()).singleWhere(
+      (person) => person.id == 'grandpa',
+    );
+    await database.upsertPerson(
+      grandpa.copyWith(isLocationSharingEnabled: false),
+    );
+
+    await _launchAsElder(tester, storage: database);
+    expect(find.text('Location sharing is off'), findsOneWidget);
+    await _holdSos(tester);
+
+    expect(find.text('Location not shared'), findsOneWidget);
+    expect(find.text('Location sharing is off.'), findsOneWidget);
+    expect(find.text('Your location was shared'), findsNothing);
+    expect((await _activeAlert(database)).location, isNull);
   });
 
   testWidgets('E2 and E5 put the urgent action first, as in Figma', (

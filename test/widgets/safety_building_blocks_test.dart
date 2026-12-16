@@ -179,7 +179,7 @@ void main() {
     expect(find.text('1 second left'), findsOneWidget);
   });
 
-  testWidgets('delivery simulator: 1 s to Delivered, 2 s more to Seen', (
+  testWidgets('delivery simulator: 1 s to Delivered; Seen comes from Maria', (
     tester,
   ) async {
     final repo = GranPalRepository(InMemoryGranPalDatabase());
@@ -198,9 +198,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1));
     await tester.pump();
     expect(statuses(), everyElement(DeliveryStatus.delivered));
-    await tester.pump(const Duration(seconds: 2));
+    // Seen is never simulated.
+    await tester.pump(const Duration(seconds: 5));
     await tester.pump();
-    expect(statuses(), everyElement(DeliveryStatus.seen));
+    expect(statuses(), everyElement(DeliveryStatus.delivered));
+
+    await repo.markAlertSeen(alert.id);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(statuses(), [DeliveryStatus.seen, DeliveryStatus.delivered]);
 
     await simulator.stop();
     await repo.cancelActiveSos(alertId: alert.id);
