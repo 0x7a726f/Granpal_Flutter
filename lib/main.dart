@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'data/data.dart';
 import 'data/repositories/sqflite_granpal_database.dart';
+import 'screens/caregiver/caregiver_alerts_screen.dart';
 import 'screens/caregiver/caregiver_home_screen.dart';
 import 'screens/dev/design_gallery_screen.dart';
 import 'screens/elder/elder_home_screen.dart';
@@ -17,8 +18,10 @@ import 'screens/shared/contact_actions.dart';
 import 'screens/shared/role_selection_screen.dart';
 import 'services/elder_location_service.dart';
 import 'services/fall_detector.dart';
+import 'services/granpal_notifications.dart';
 import 'services/sos_delivery_simulator.dart';
 import 'theme/theme.dart';
+import 'widgets/organisms/caregiver_bottom_navigation.dart';
 import 'widgets/organisms/granpal_action_dialog.dart';
 
 void main() {
@@ -45,6 +48,8 @@ class GranPalApp extends StatefulWidget {
 
 class _GranPalAppState extends State<GranPalApp> {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  final GlobalKey<CaregiverHomeScreenState> _caregiverHomeKey =
+      GlobalKey<CaregiverHomeScreenState>();
   late final GranPalRepository _repository;
   late final SosDeliverySimulator _deliveries;
   late final Future<void> _loaded;
@@ -64,6 +69,19 @@ class _GranPalAppState extends State<GranPalApp> {
   bool _fallDetectionActive = false;
   bool _fallDetectionAttempted = false;
   int _fallDetectionStartSeq = 0;
+  bool _notificationPermissionRequested = false;
+  bool _notificationsSnapshotReady = false;
+  bool _startupReady = false;
+  bool _lastReminderSuggestionsEnabled = true;
+  String? _lastActiveEmergencyId;
+  final Set<String> _knownMissedAlertIds = {};
+  Set<String> _knownSuggestionKeys = {};
+  final Set<String> _notifiedSuggestionKeys = {};
+  Map<String, ReminderSuggestionDecision> _lastSuggestionDecisions = {};
+  NotificationTapTarget? _pendingNotificationTap;
+  bool _handlingNotificationTap = false;
+  String? _openReminderMedicationId;
+  Future<void> _permissionQueue = Future<void>.value();
 
   @override
   void initState() {
@@ -76,18 +94,32 @@ class _GranPalAppState extends State<GranPalApp> {
     );
     _repository.addListener(_syncLocationTracking);
     _repository.addListener(_syncFallDetection);
+    _repository.addListener(_syncNotifications);
     _deliveries = SosDeliverySimulator(_repository);
-    _loaded = _repository.initialize().then((_) {
-      if (!mounted) return;
-      _syncLocationTracking();
-      _syncFallDetection();
-      _resumeOpenSosDelivery();
-    });
+    _loaded = _initializeApp();
     _lifecycle = AppLifecycleListener(
       onResume: _onAppResumed,
       onPause: _onAppPaused,
     );
     _scheduleClockTick();
+  }
+
+  Future<void> _initializeApp() async {
+    await GranPalNotifications.initialize(onTap: _onNotificationTap);
+    await _repository.initialize();
+    if (!mounted) return;
+    _snapshotNotificationState(includeInitialMissedAlerts: true);
+    _syncLocationTracking();
+    _syncFallDetection();
+    _syncNotifications();
+    _resumeOpenSosDelivery();
+    _startupReady = true;
+    // Let FutureBuilder swap the loading indicator for the home screen before
+    // routing any cold-launch notification tap.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _drainPendingNotificationTap();
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   /// An SOS still open from before the app was closed (for example by a
@@ -105,6 +137,7 @@ class _GranPalAppState extends State<GranPalApp> {
     _lifecycle.dispose();
     _repository.removeListener(_syncLocationTracking);
     _repository.removeListener(_syncFallDetection);
+    _repository.removeListener(_syncNotifications);
     unawaited(_stopLocationTracking());
     unawaited(_stopFallDetection());
     _deliveries.dispose();
@@ -158,6 +191,7 @@ class _GranPalAppState extends State<GranPalApp> {
     _scheduleClockTick();
     _syncLocationTracking();
     _syncFallDetection();
+    _syncNotifications();
   }
 
   void _syncFallDetection() {
@@ -216,7 +250,6 @@ class _GranPalAppState extends State<GranPalApp> {
     final sharing = _repository.activeElder.isLocationSharingEnabled;
     if (_appPaused || role == null || !sharing) {
       if (role == null) {
-        _locationPermissionRequested = false;
         _lastRawLocationFix = null;
       }
       _locationAttemptedRole = null;
@@ -237,7 +270,11 @@ class _GranPalAppState extends State<GranPalApp> {
       _locationTrackingRole = role;
       return;
     }
-    unawaited(_startLocationTracking(role, requestPermission));
+    if (requestPermission) {
+      _enqueuePermission(() => _startLocationTracking(role, true));
+    } else {
+      unawaited(_startLocationTracking(role, false));
+    }
   }
 
   Future<void> _startLocationTracking(
@@ -300,6 +337,293 @@ class _GranPalAppState extends State<GranPalApp> {
     );
   }
 
+  void _enqueuePermission(Future<void> Function() task) {
+    _permissionQueue = _permissionQueue
+        .catchError((Object _) {})
+        .then((_) => mounted ? task() : Future<void>.value());
+  }
+
+  String _suggestionKey(ReminderTimeSuggestion suggestion) {
+    final med = _repository.medications
+        .where((item) => item.id == suggestion.medicationId)
+        .firstOrNull;
+    final decisionEpoch = med?.suggestionDecisionDay ?? 0;
+    return '${suggestion.medicationId}:$decisionEpoch:'
+        '${suggestion.suggestedHour}:${suggestion.suggestedMinute}';
+  }
+
+  void _snapshotNotificationState({bool includeInitialMissedAlerts = false}) {
+    _lastActiveEmergencyId = _repository.activeEmergencyAlert?.id;
+    _lastReminderSuggestionsEnabled =
+        _repository.settings.reminderSuggestionsEnabled;
+    _knownMissedAlertIds
+      ..clear()
+      ..addAll(
+        _repository.activeElderAlerts
+            .where((alert) => alert.type == AlertType.missedMedication)
+            .map((alert) => alert.id),
+      );
+    if (includeInitialMissedAlerts) {
+      for (final alert in _repository.initialMissedDoseAlerts) {
+        _knownMissedAlertIds.remove(alert.id);
+      }
+    }
+    _knownSuggestionKeys = _repository.reminderSuggestions
+        .map(_suggestionKey)
+        .toSet();
+    _notifiedSuggestionKeys.clear();
+    _lastSuggestionDecisions = {
+      for (final med in _repository.medications) med.id: med.suggestionDecision,
+    };
+    _notificationsSnapshotReady = true;
+  }
+
+  void _maybeRequestNotificationPermission() {
+    if (_notificationPermissionRequested) return;
+    _notificationPermissionRequested = true;
+    _enqueuePermission(() async {
+      await GranPalNotifications.requestPermission();
+    });
+  }
+
+  void _syncNotifications() {
+    if (!mounted || !_repository.isLoaded || !_notificationsSnapshotReady) {
+      return;
+    }
+
+    if (_repository.selectedRole != null) {
+      _maybeRequestNotificationPermission();
+      final elderId = _repository.activeElder.id;
+      final elderMedications = _repository.medications.where(
+        (medication) => medication.elderId == elderId,
+      );
+      unawaited(
+        GranPalNotifications.syncMedicationReminders(
+          elderMedications,
+          now: _repository.now,
+        ),
+      );
+    }
+
+    final activeEmergency = _repository.activeEmergencyAlert;
+    if (activeEmergency != null) {
+      if (activeEmergency.id != _lastActiveEmergencyId) {
+        _lastActiveEmergencyId = activeEmergency.id;
+        unawaited(GranPalNotifications.showEmergencyAlert(activeEmergency));
+      }
+    } else if (_lastActiveEmergencyId != null) {
+      final previousId = _lastActiveEmergencyId!;
+      _lastActiveEmergencyId = null;
+      final previous = _repository.alerts
+          .where((alert) => alert.id == previousId)
+          .firstOrNull;
+      if (previous != null &&
+          (previous.type == AlertType.sosCancelled ||
+              previous.type == AlertType.fallCancelled)) {
+        unawaited(
+          GranPalNotifications.showEmergencyCancelled(
+            previous,
+            elderName: _repository.activeElder.name,
+          ),
+        );
+      }
+    }
+
+    for (final alert in _repository.activeElderAlerts) {
+      if (alert.type != AlertType.missedMedication) continue;
+      if (!_knownMissedAlertIds.add(alert.id)) continue;
+      if (_repository.settings.missedMedicationAlertsEnabled) {
+        unawaited(GranPalNotifications.showMissedMedicationAlert(alert));
+      }
+    }
+
+    for (final med in _repository.medications) {
+      final previousDecision = _lastSuggestionDecisions[med.id];
+      if (previousDecision == ReminderSuggestionDecision.none &&
+          med.suggestionDecision != ReminderSuggestionDecision.none) {
+        unawaited(GranPalNotifications.cancelReminderSuggestion(med.id));
+      }
+    }
+    _lastSuggestionDecisions = {
+      for (final med in _repository.medications) med.id: med.suggestionDecision,
+    };
+
+    final suggestionsEnabled = _repository.settings.reminderSuggestionsEnabled;
+    if (!suggestionsEnabled) {
+      // Keep _knownSuggestionKeys intact while disabled so toggling C9
+      // OFF -> ON does not re-notify an already-known suggestion.
+      _lastReminderSuggestionsEnabled = false;
+    } else {
+      final suggestions = _repository.reminderSuggestions;
+      final currentSuggestionKeys = suggestions.map(_suggestionKey).toSet();
+      if (!_lastReminderSuggestionsEnabled) {
+        // Just turned back ON in C9: re-baseline without firing a surprise alert.
+        _lastReminderSuggestionsEnabled = true;
+        _knownSuggestionKeys = currentSuggestionKeys;
+      } else {
+        for (final suggestion in suggestions) {
+          final key = _suggestionKey(suggestion);
+          if (!_knownSuggestionKeys.contains(key) &&
+              _notifiedSuggestionKeys.add(key)) {
+            unawaited(GranPalNotifications.showReminderSuggestion(suggestion));
+          }
+        }
+        _knownSuggestionKeys = currentSuggestionKeys;
+      }
+    }
+  }
+
+  void _onNotificationTap(NotificationTapTarget target) {
+    _pendingNotificationTap = target;
+    _drainPendingNotificationTap();
+  }
+
+  void _drainPendingNotificationTap() {
+    if (!mounted ||
+        !_startupReady ||
+        !_repository.isLoaded ||
+        _handlingNotificationTap) {
+      return;
+    }
+    final target = _pendingNotificationTap;
+    if (target == null) return;
+    _pendingNotificationTap = null;
+    unawaited(_handleNotificationTap(target));
+  }
+
+  Future<void> _waitForNextFrame() {
+    final completer = Completer<void>();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!completer.isCompleted) completer.complete();
+    });
+    WidgetsBinding.instance.scheduleFrame();
+    return completer.future;
+  }
+
+  Future<void> _handleNotificationTap(NotificationTapTarget target) async {
+    _handlingNotificationTap = true;
+    try {
+      await _repository.refreshForNewDay();
+      if (!mounted) return;
+      final navigator = _navigatorKey.currentState;
+      if (navigator == null) return;
+
+      switch (target.action) {
+        case NotificationTapAction.elderMedicationReminder:
+          final medicationId = target.targetId;
+          if (medicationId == null) return;
+          final scheduledToday = _repository.activeMedications
+              .where((medication) => medication.id == medicationId)
+              .firstOrNull;
+          if (scheduledToday == null ||
+              scheduledToday.todayStatus == MedicationStatus.confirmed) {
+            return;
+          }
+          if (_repository.selectedRole != AppRole.elder) {
+            await _repository.selectRole(AppRole.elder);
+          }
+          if (!mounted) return;
+          if (_openReminderMedicationId == medicationId) return;
+          navigator.popUntil((route) => route.isFirst);
+          await _waitForNextFrame();
+          if (!mounted) return;
+          final current = _repository.activeMedications
+              .where((m) => m.id == medicationId)
+              .firstOrNull;
+          if (current != null &&
+              current.todayStatus != MedicationStatus.confirmed) {
+            unawaited(_pushMedicationReminder(current, isDue: true));
+          }
+        case NotificationTapAction.caregiverEmergency:
+          final alertId = target.targetId;
+          if (alertId == null) return;
+          final exists = _repository.alerts.any((alert) => alert.id == alertId);
+          if (!exists) return;
+          if (_repository.selectedRole != AppRole.caregiver) {
+            await _repository.selectRole(AppRole.caregiver);
+          }
+          if (!mounted) return;
+          navigator.popUntil((route) => route.isFirst);
+          await _waitForNextFrame();
+          if (!mounted) return;
+          _caregiverHomeKey.currentState?.selectDestination(
+            CaregiverDestination.home,
+          );
+          unawaited(
+            navigator.push<void>(caregiverEmergencyRoute(_repository, alertId)),
+          );
+        case NotificationTapAction.caregiverAlerts:
+          if (_repository.selectedRole != AppRole.caregiver) {
+            await _repository.selectRole(AppRole.caregiver);
+          }
+          if (!mounted) return;
+          navigator.popUntil((route) => route.isFirst);
+          await _waitForNextFrame();
+          if (!mounted) return;
+          _caregiverHomeKey.currentState?.selectDestination(
+            CaregiverDestination.home,
+          );
+          unawaited(
+            navigator.push<void>(
+              MaterialPageRoute(
+                builder: (_) => CaregiverAlertsScreen(repository: _repository),
+              ),
+            ),
+          );
+        case NotificationTapAction.caregiverSuggestion:
+          final medicationId = target.targetId;
+          if (medicationId == null) return;
+          final exists = _repository.medications.any(
+            (medication) => medication.id == medicationId,
+          );
+          if (!exists) return;
+          if (_repository.selectedRole != AppRole.caregiver) {
+            await _repository.selectRole(AppRole.caregiver);
+          }
+          if (!mounted) return;
+          navigator.popUntil((route) => route.isFirst);
+          await _waitForNextFrame();
+          if (!mounted) return;
+          final caregiverHome = _caregiverHomeKey.currentState;
+          if (caregiverHome != null) {
+            unawaited(caregiverHome.openSuggestionForMedication(medicationId));
+          }
+      }
+    } finally {
+      _handlingNotificationTap = false;
+      if (_pendingNotificationTap != null) {
+        _drainPendingNotificationTap();
+      }
+    }
+  }
+
+  Future<void> _confirmDoseAndCheckSuggestion(String medicationId) async {
+    await _repository.confirmDose(medicationId);
+    if (!_repository.settings.reminderSuggestionsEnabled) return;
+    final med = _repository.medications
+        .where((item) => item.id == medicationId)
+        .firstOrNull;
+    final confirmedAt = med?.todayConfirmedAt;
+    if (med == null || confirmedAt == null) return;
+    final scheduledToday = DateTime(
+      confirmedAt.year,
+      confirmedAt.month,
+      confirmedAt.day,
+      med.scheduledHour,
+      med.scheduledMinute,
+    );
+    // Only notify on a pre-existing (seeded) suggestion when today's
+    // confirmation itself was late (>= 15 min), not after an on-time dose.
+    if (confirmedAt.difference(scheduledToday).inMinutes < 15) return;
+    final suggestion = _repository.reminderSuggestions
+        .where((item) => item.medicationId == medicationId)
+        .firstOrNull;
+    if (suggestion != null &&
+        _notifiedSuggestionKeys.add(_suggestionKey(suggestion))) {
+      unawaited(GranPalNotifications.showReminderSuggestion(suggestion));
+    }
+  }
+
   Future<void> _saveElderLocation(LocationSnapshot snapshot) async {
     try {
       await _repository.updateActiveElderLocation(snapshot);
@@ -332,7 +656,17 @@ class _GranPalAppState extends State<GranPalApp> {
           await _repository.switchRoleKeepData();
         case DemoAction.reset:
           if (await confirmDemoReset(context) == true && context.mounted) {
-            await _repository.resetDemoData();
+            _notificationsSnapshotReady = false;
+            try {
+              await GranPalNotifications.cancelAll();
+              await _repository.resetDemoData();
+              _locationPermissionRequested = false;
+              _notificationPermissionRequested = false;
+            } finally {
+              if (mounted) {
+                _snapshotNotificationState();
+              }
+            }
           }
         case DemoAction.fall:
           await _openSafetyFlow(checkForFall: true);
@@ -508,20 +842,36 @@ class _GranPalAppState extends State<GranPalApp> {
   }) async {
     if (ModalRoute.isCurrentOf(context) != true) return;
     final due = isDue ?? medication.isDueAt(_repository.now);
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => MedicationReminderScreen(
-          medication: medication,
-          isDue: due,
-          voicePromptsEnabled: _repository.settings.voicePromptsEnabled,
-          vibrationEnabled: _repository.settings.vibrationEnabled,
-          onConfirm: () => _repository.confirmDose(medication.id),
-          onLater: due
-              ? () => _repository.snoozeMedication(medication.id)
-              : () async {},
+    await _pushMedicationReminder(medication, isDue: due);
+  }
+
+  Future<void> _pushMedicationReminder(
+    Medication medication, {
+    required bool isDue,
+  }) async {
+    final navigator = _navigatorKey.currentState;
+    if (navigator == null || _openReminderMedicationId == medication.id) return;
+    _openReminderMedicationId = medication.id;
+    try {
+      await navigator.push<void>(
+        MaterialPageRoute(
+          builder: (_) => MedicationReminderScreen(
+            medication: medication,
+            isDue: isDue,
+            voicePromptsEnabled: _repository.settings.voicePromptsEnabled,
+            vibrationEnabled: _repository.settings.vibrationEnabled,
+            onConfirm: () => _confirmDoseAndCheckSuggestion(medication.id),
+            onLater: isDue
+                ? () => _repository.snoozeMedication(medication.id)
+                : () async {},
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      if (_openReminderMedicationId == medication.id) {
+        _openReminderMedicationId = null;
+      }
+    }
   }
 
   Future<void> _callFamily(BuildContext context, Caregiver caregiver) async {
@@ -559,6 +909,7 @@ class _GranPalAppState extends State<GranPalApp> {
                 onRoleSelected: _repository.selectRole,
               ),
               AppRole.caregiver => CaregiverHomeScreen(
+                key: _caregiverHomeKey,
                 repository: _repository,
                 onOpenDemoControls: () => _openDemoControls(context),
               ),

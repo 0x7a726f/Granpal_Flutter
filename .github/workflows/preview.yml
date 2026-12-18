@@ -97,3 +97,33 @@ jobs:
         with:
           name: granpal-android-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+
+  build-android-pr:
+    name: Check Android Debug APK (PR)
+    needs: verify
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: 'stable'
+          cache: true
+      - name: Install Android NDK 28.2.13676358
+        run: |
+          NDK_DIR="$ANDROID_HOME/ndk/28.2.13676358"
+          if [ ! -d "$NDK_DIR" ]; then
+            sudo rm -rf "$ANDROID_HOME/ndk"/*
+            curl -fSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r28c-linux.zip
+            unzip -q /tmp/ndk.zip -d /tmp/ndk_extract
+            sudo mkdir -p "$ANDROID_HOME/ndk"
+            sudo mv /tmp/ndk_extract/android-ndk-r28c "$NDK_DIR"
+            rm -rf /tmp/ndk.zip /tmp/ndk_extract
+          fi
+      - run: flutter pub get
+      - run: flutter build apk --debug
