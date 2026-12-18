@@ -24,6 +24,8 @@ class FallCheckScreen extends StatefulWidget {
     this.alertRecipients,
     this.voicePromptsEnabled = true,
     this.vibrationEnabled = true,
+    this.initialSecondsRemaining,
+    this.playInitialAlerts = true,
   });
 
   /// Spoken safety check prompt used when C8 **Voice prompts** is enabled.
@@ -41,6 +43,13 @@ class FallCheckScreen extends StatefulWidget {
   /// Mirrors Grandpa's C8 **Vibration** preference.
   final bool vibrationEnabled;
 
+  /// Remaining seconds when handing off an active background fall check.
+  final int? initialSecondsRemaining;
+
+  /// Whether to speak and play the opening vibration pulse on mount. Set to
+  /// `false` when handing off from a background check that already alerted.
+  final bool playInitialAlerts;
+
   @override
   State<FallCheckScreen> createState() => _FallCheckScreenState();
 }
@@ -52,29 +61,49 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
   ];
 
   late final Timer _countdown;
-  int _secondsRemaining = GranPalDemoConstants.fallCheckCountdown.inSeconds;
+  late final int _totalSeconds;
+  late int _secondsRemaining;
   DialogRoute<FallResponse>? _voiceReply;
   bool _finished = false;
 
   @override
   void initState() {
     super.initState();
-    if (widget.voicePromptsEnabled) {
+    final maxSeconds = GranPalDemoConstants.fallCheckCountdown.inSeconds;
+    _totalSeconds = (widget.initialSecondsRemaining ?? maxSeconds).clamp(
+      1,
+      maxSeconds,
+    );
+    _secondsRemaining = _totalSeconds;
+
+    if (widget.playInitialAlerts) {
+      if (widget.voicePromptsEnabled) {
+        unawaited(
+          TextToSpeech.speak(
+            FallCheckScreen.spokenPrompt(widget.alertRecipients),
+            owner: this,
+          ),
+        );
+      }
+      if (widget.vibrationEnabled) {
+        unawaited(
+          GranPalVibration.vibrate(
+            _secondsRemaining <= GranPalCountdown.urgentFrom
+                ? VibrationPattern.fallCheckUrgent
+                : VibrationPattern.fallCheck,
+            owner: this,
+          ),
+        );
+      }
+    } else if (_secondsRemaining <= GranPalCountdown.urgentFrom &&
+        widget.vibrationEnabled) {
       unawaited(
-        TextToSpeech.speak(
-          FallCheckScreen.spokenPrompt(widget.alertRecipients),
-          owner: this,
-        ),
+        GranPalVibration.vibrate(VibrationPattern.fallCheckUrgent, owner: this),
       );
     }
-    if (widget.vibrationEnabled) {
-      unawaited(
-        GranPalVibration.vibrate(VibrationPattern.fallCheck, owner: this),
-      );
-    }
+
     _countdown = Timer.periodic(const Duration(seconds: 1), (timer) {
-      final remaining =
-          GranPalDemoConstants.fallCheckCountdown.inSeconds - timer.tick;
+      final remaining = _totalSeconds - timer.tick;
       if (remaining <= 0) {
         _finish(FallResponse.timedOut);
       } else {

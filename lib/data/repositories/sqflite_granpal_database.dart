@@ -7,7 +7,11 @@ import 'granpal_database.dart';
 
 /// The single on-device database shared by both roles on Android.
 class SqfliteGranPalDatabase implements GranPalDatabase {
-  SqfliteGranPalDatabase({this.path = 'granpal.db', this.factory});
+  SqfliteGranPalDatabase({
+    this.path = 'granpal.db',
+    this.factory,
+    this.singleInstance = true,
+  });
 
   /// File name, or `inMemoryDatabasePath` in tests.
   final String path;
@@ -16,7 +20,13 @@ class SqfliteGranPalDatabase implements GranPalDatabase {
   /// from `sqflite_common_ffi`.
   final DatabaseFactory? factory;
 
-  late Database _db;
+  /// Set to `false` in background isolates so each isolate keeps its own
+  /// native SQLite connection and transaction lock instead of rolling back
+  /// in-flight transactions on the main UI isolate.
+  final bool singleInstance;
+
+  Database? _openedDb;
+  Database get _db => _openedDb!;
 
   /// Version 1: Stages 0–8. Version 2: medications.added_day (Weekly day).
   /// Version 3: medications.suggestion_decision_day (F14 answer day).
@@ -51,20 +61,26 @@ class SqfliteGranPalDatabase implements GranPalDatabase {
   @override
   Future<void> initialize({DateTime? referenceTime}) async {
     final now = referenceTime ?? DateTime.now();
-    final options = OpenDatabaseOptions(
-      version: schemaVersion,
-      onCreate: (db, _) async {
-        for (final statement in _schema) {
-          await db.execute(statement);
-        }
-        await _seed(db, now);
-      },
-      onUpgrade: (db, oldVersion, _) => upgradeSchema(db, oldVersion, now),
-    );
-    _db = await (factory ?? databaseFactory).openDatabase(
-      path,
-      options: options,
-    );
+    if (_openedDb == null || !_openedDb!.isOpen) {
+      final options = OpenDatabaseOptions(
+        version: schemaVersion,
+        singleInstance: singleInstance,
+        onConfigure: (db) async {
+          await db.execute('PRAGMA busy_timeout = 5000');
+        },
+        onCreate: (db, _) async {
+          for (final statement in _schema) {
+            await db.execute(statement);
+          }
+          await _seed(db, now);
+        },
+        onUpgrade: (db, oldVersion, _) => upgradeSchema(db, oldVersion, now),
+      );
+      _openedDb = await (factory ?? databaseFactory).openDatabase(
+        path,
+        options: options,
+      );
+    }
 
     await _db.transaction((transaction) async {
       final settings = await transaction.query(
@@ -372,4 +388,13 @@ class SqfliteGranPalDatabase implements GranPalDatabase {
     )
     ''',
   ];
+
+  /// Closes this database connection (used by background isolates on teardown).
+  Future<void> close() async {
+    final db = _openedDb;
+    _openedDb = null;
+    if (db != null && db.isOpen) {
+      await db.close();
+    }
+  }
 }
