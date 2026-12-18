@@ -289,4 +289,90 @@ void main() {
       expect(find.text('Near Syntagma, Athens'), findsOneWidget);
     }
   });
+
+  testWidgets(
+    'toggling fitHeight preserves pan position and keeps one tile provider',
+    (tester) async {
+      _CountingTileProvider.made = 0;
+      _CountingTileProvider.closed = 0;
+      GranPalMapCard.tileProviderFactory = _CountingTileProvider.new;
+
+      await tester.binding.setSurfaceSize(const Size(412, 917));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final mapCardKey = GlobalKey();
+      final fitNotifier = ValueNotifier<bool>(true);
+      addTearDown(fitNotifier.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GranPalTheme.light(),
+          home: Scaffold(
+            body: ValueListenableBuilder<bool>(
+              valueListenable: fitNotifier,
+              builder: (context, fit, _) {
+                final card = GranPalMapCard(
+                  key: mapCardKey,
+                  location: _location,
+                  now: _now,
+                  size: fit ? MapCardSize.large : MapCardSize.medium,
+                  interactive: true,
+                  fitHeight: fit,
+                );
+                if (!fit) {
+                  return ListView(
+                    padding: const EdgeInsets.all(24),
+                    children: [card],
+                  );
+                }
+                return Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [Flexible(child: card)],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final mapStateBefore = tester.state(find.byType(FlutterMap));
+      final dot = find.byKey(GranPalMapCard.locationDotKey);
+      await tester.drag(find.byType(FlutterMap), const Offset(-120, 0));
+      await tester.pumpAndSettle();
+      final pannedOffsetFromCenter =
+          tester.getCenter(dot).dx - _mapRect(tester).center.dx;
+      expect(pannedOffsetFromCenter, lessThan(-50));
+
+      // Flip from fitted Column -> scrollable ListView -> fitted Column.
+      fitNotifier.value = false;
+      await tester.pumpAndSettle();
+      expect(
+        identical(tester.state(find.byType(FlutterMap)), mapStateBefore),
+        isTrue,
+      );
+      expect(_CountingTileProvider.made, 1);
+      expect(_CountingTileProvider.closed, 0);
+      expect(
+        tester.getCenter(dot).dx - _mapRect(tester).center.dx,
+        closeTo(pannedOffsetFromCenter, 2),
+      );
+
+      fitNotifier.value = true;
+      await tester.pumpAndSettle();
+      expect(
+        identical(tester.state(find.byType(FlutterMap)), mapStateBefore),
+        isTrue,
+      );
+      expect(_CountingTileProvider.made, 1);
+      expect(_CountingTileProvider.closed, 0);
+      expect(
+        tester.getCenter(dot).dx - _mapRect(tester).center.dx,
+        closeTo(pannedOffsetFromCenter, 2),
+      );
+    },
+  );
 }
