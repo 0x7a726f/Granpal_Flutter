@@ -3,8 +3,12 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/models/medication.dart';
+import '../../services/route_observer.dart';
+import '../../services/speech_recognition.dart';
 import '../../services/text_to_speech.dart';
 import '../../services/vibration.dart';
+import '../../services/voice_intent_classifier.dart';
+import '../../widgets/molecules/granpal_listening_bar.dart';
 import '../../widgets/organisms/elder_medication_reminder.dart';
 import '../../widgets/organisms/granpal_action_dialog.dart';
 import '../../widgets/organisms/granpal_top_app_bar.dart';
@@ -47,23 +51,35 @@ class MedicationReminderScreen extends StatefulWidget {
       _MedicationReminderScreenState();
 }
 
-class _MedicationReminderScreenState extends State<MedicationReminderScreen> {
+class _MedicationReminderScreenState extends State<MedicationReminderScreen>
+    with RouteAware {
+  static const int _maxSilentRetries = 2;
+
   bool _isSaving = false;
+  bool _voiceDialogOpen = false;
+  bool _coveredByPage = false;
+  bool _subscribedToObserver = false;
+  bool _fatalSpeechError = false;
+  int _silentRetries = 0;
   String? _errorText;
+  ListeningBarState _listeningState = ListeningBarState.listening;
+  Timer? _relistenTimer;
+
+  bool get _canListen =>
+      mounted &&
+      !_isSaving &&
+      !_voiceDialogOpen &&
+      !_coveredByPage &&
+      !_fatalSpeechError &&
+      ModalRoute.of(context)?.isCurrent == true;
 
   @override
   void initState() {
     super.initState();
     if (widget.voicePromptsEnabled) {
-      unawaited(
-        TextToSpeech.speak(
-          MedicationReminderScreen.spokenPrompt(
-            widget.medication,
-            isDue: widget.isDue,
-          ),
-          owner: this,
-        ),
-      );
+      unawaited(_speakThenListen());
+    } else {
+      unawaited(_startSpeechListening());
     }
     if (widget.vibrationEnabled) {
       unawaited(
@@ -76,13 +92,138 @@ class _MedicationReminderScreenState extends State<MedicationReminderScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_subscribedToObserver) {
+      final route = ModalRoute.of(context);
+      if (route is PageRoute<void>) {
+        granPalRouteObserver.subscribe(this, route);
+        _subscribedToObserver = true;
+      }
+    }
+  }
+
+  @override
+  void didPushNext() {
+    _coveredByPage = true;
+    _relistenTimer?.cancel();
+    unawaited(SpeechRecognition.cancel(owner: this));
+    unawaited(TextToSpeech.stop(owner: this));
+  }
+
+  @override
+  void didPopNext() {
+    _coveredByPage = false;
+    if (mounted && !_isSaving && !_voiceDialogOpen && !_fatalSpeechError) {
+      _silentRetries = 0;
+      unawaited(_startSpeechListening());
+    }
+  }
+
+  @override
   void dispose() {
+    if (_subscribedToObserver) {
+      granPalRouteObserver.unsubscribe(this);
+    }
+    _relistenTimer?.cancel();
+    unawaited(SpeechRecognition.cancel(owner: this));
     unawaited(TextToSpeech.stop(owner: this));
     unawaited(GranPalVibration.cancel(owner: this));
     super.dispose();
   }
 
+  Future<void> _speakThenListen() async {
+    final spoken = await TextToSpeech.speak(
+      MedicationReminderScreen.spokenPrompt(
+        widget.medication,
+        isDue: widget.isDue,
+      ),
+      owner: this,
+      onComplete: () {
+        if (_canListen) unawaited(_startSpeechListening());
+      },
+    );
+    if (!spoken &&
+        mounted &&
+        !_isSaving &&
+        !_voiceDialogOpen &&
+        !_coveredByPage &&
+        !_fatalSpeechError) {
+      await _startSpeechListening();
+    }
+  }
+
+  Future<void> _startSpeechListening({bool keepNotUnderstood = false}) async {
+    _relistenTimer?.cancel();
+    if (!mounted ||
+        _isSaving ||
+        _voiceDialogOpen ||
+        _coveredByPage ||
+        _fatalSpeechError) {
+      return;
+    }
+    if (!keepNotUnderstood && _listeningState != ListeningBarState.listening) {
+      setState(() => _listeningState = ListeningBarState.listening);
+    }
+    final started = await SpeechRecognition.startListening(
+      owner: this,
+      onResult: _onSpeechResult,
+      onNoMatch: _onSpeechNotUnderstood,
+      onError: _onSpeechError,
+    );
+    if (started &&
+        (!mounted || _isSaving || _voiceDialogOpen || _coveredByPage)) {
+      unawaited(SpeechRecognition.cancel(owner: this));
+    }
+  }
+
+  void _onSpeechResult(String words, {required bool isFinal}) {
+    if (!_canListen) return;
+    final trimmed = words.trim();
+    if (trimmed.isEmpty) return;
+    _silentRetries = 0;
+    if (!isFinal) {
+      if (_listeningState != ListeningBarState.listening) {
+        setState(() => _listeningState = ListeningBarState.listening);
+      }
+      return;
+    }
+    final prediction = VoiceIntentClassifier.classifyMedicationReply(trimmed);
+    switch (prediction.intent) {
+      case MedicationVoiceIntent.confirmTaken:
+        unawaited(_save(widget.onConfirm));
+      case MedicationVoiceIntent.snoozeLater:
+        unawaited(_save(widget.onLater));
+      case MedicationVoiceIntent.unknown:
+        _onSpeechNotUnderstood();
+    }
+  }
+
+  void _onSpeechNotUnderstood() {
+    if (!mounted || _isSaving || _voiceDialogOpen || _coveredByPage) return;
+    _silentRetries++;
+    setState(() => _listeningState = ListeningBarState.notUnderstood);
+    _relistenTimer?.cancel();
+    if (_silentRetries > _maxSilentRetries) return;
+    _relistenTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (_canListen) {
+        unawaited(_startSpeechListening(keepNotUnderstood: true));
+      }
+    });
+  }
+
+  void _onSpeechError(String error) {
+    if (!mounted || _isSaving || _voiceDialogOpen || _coveredByPage) return;
+    _fatalSpeechError = true;
+    _relistenTimer?.cancel();
+    setState(() => _listeningState = ListeningBarState.notUnderstood);
+  }
+
   Future<void> _openVoiceReply() async {
+    if (_isSaving || _voiceDialogOpen || _coveredByPage) return;
+    _voiceDialogOpen = true;
+    _relistenTimer?.cancel();
+    unawaited(SpeechRecognition.cancel(owner: this));
     unawaited(TextToSpeech.stop(owner: this));
     final response = await showDialog<bool>(
       context: context,
@@ -93,13 +234,20 @@ class _MedicationReminderScreenState extends State<MedicationReminderScreen> {
         ],
       ),
     );
-    if (mounted && response != null) {
+    _voiceDialogOpen = false;
+    if (!mounted) return;
+    if (response != null) {
       await _save(response ? widget.onConfirm : widget.onLater);
+    } else if (_canListen) {
+      _silentRetries = 0;
+      unawaited(_startSpeechListening());
     }
   }
 
   Future<void> _save(Future<void> Function() action) async {
     if (_isSaving || ModalRoute.isCurrentOf(context) != true) return;
+    _relistenTimer?.cancel();
+    unawaited(SpeechRecognition.cancel(owner: this));
     unawaited(TextToSpeech.stop(owner: this));
     unawaited(GranPalVibration.cancel(owner: this));
     setState(() {
@@ -115,10 +263,16 @@ class _MedicationReminderScreenState extends State<MedicationReminderScreen> {
         _isSaving = false;
         _errorText = 'Could not save your response. Try again.';
       });
+      if (_canListen) {
+        _silentRetries = 0;
+        unawaited(_startSpeechListening());
+      }
       return;
     }
 
-    if (mounted) Navigator.of(context).pop();
+    if (mounted && ModalRoute.isCurrentOf(context) == true) {
+      Navigator.of(context).pop();
+    }
   }
 
   @override
@@ -133,6 +287,7 @@ class _MedicationReminderScreenState extends State<MedicationReminderScreen> {
           child: ElderMedicationReminder(
             medication: widget.medication,
             isDue: widget.isDue,
+            listeningState: _listeningState,
             onConfirm: _isSaving ? null : () => _save(widget.onConfirm),
             onLater: _isSaving ? null : () => _save(widget.onLater),
             onVoiceReply: _isSaving ? null : _openVoiceReply,

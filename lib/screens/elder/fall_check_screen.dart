@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/seed/granpal_seed_data.dart';
+import '../../services/speech_recognition.dart';
 import '../../services/text_to_speech.dart';
 import '../../services/vibration.dart';
+import '../../services/voice_intent_classifier.dart';
 import '../../theme/theme.dart';
 import '../../widgets/atoms/granpal_action_button.dart';
 import '../../widgets/atoms/granpal_status_icon.dart';
@@ -60,10 +62,16 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
     (label: 'Help', value: FallResponse.help),
   ];
 
+  static const int _maxSilentRetries = 2;
+
   late final Timer _countdown;
   late final int _totalSeconds;
   late int _secondsRemaining;
   DialogRoute<FallResponse>? _voiceReply;
+  ListeningBarState _listeningState = ListeningBarState.listening;
+  Timer? _relistenTimer;
+  int _silentRetries = 0;
+  bool _fatalSpeechError = false;
   bool _finished = false;
 
   @override
@@ -78,12 +86,9 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
 
     if (widget.playInitialAlerts) {
       if (widget.voicePromptsEnabled) {
-        unawaited(
-          TextToSpeech.speak(
-            FallCheckScreen.spokenPrompt(widget.alertRecipients),
-            owner: this,
-          ),
-        );
+        unawaited(_speakThenListen());
+      } else {
+        unawaited(_startSpeechListening());
       }
       if (widget.vibrationEnabled) {
         unawaited(
@@ -95,11 +100,17 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
           ),
         );
       }
-    } else if (_secondsRemaining <= GranPalCountdown.urgentFrom &&
-        widget.vibrationEnabled) {
-      unawaited(
-        GranPalVibration.vibrate(VibrationPattern.fallCheckUrgent, owner: this),
-      );
+    } else {
+      unawaited(_startSpeechListening());
+      if (_secondsRemaining <= GranPalCountdown.urgentFrom &&
+          widget.vibrationEnabled) {
+        unawaited(
+          GranPalVibration.vibrate(
+            VibrationPattern.fallCheckUrgent,
+            owner: this,
+          ),
+        );
+      }
     }
 
     _countdown = Timer.periodic(const Duration(seconds: 1), (timer) {
@@ -124,15 +135,102 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
   @override
   void dispose() {
     _countdown.cancel();
+    _relistenTimer?.cancel();
+    unawaited(SpeechRecognition.cancel(owner: this));
     unawaited(TextToSpeech.stop(owner: this));
     unawaited(GranPalVibration.cancel(owner: this));
     super.dispose();
+  }
+
+  Future<void> _speakThenListen() async {
+    final spoken = await TextToSpeech.speak(
+      FallCheckScreen.spokenPrompt(widget.alertRecipients),
+      owner: this,
+      onComplete: () {
+        if (mounted && !_finished) unawaited(_startSpeechListening());
+      },
+    );
+    if (!spoken && mounted && !_finished) {
+      await _startSpeechListening();
+    }
+  }
+
+  Future<void> _startSpeechListening({bool keepNotUnderstood = false}) async {
+    _relistenTimer?.cancel();
+    if (!mounted || _finished || _voiceReply != null || _fatalSpeechError) {
+      return;
+    }
+    if (!keepNotUnderstood && _listeningState != ListeningBarState.listening) {
+      setState(() => _listeningState = ListeningBarState.listening);
+    }
+    await SpeechRecognition.startListening(
+      owner: this,
+      listenFor: Duration(seconds: _secondsRemaining),
+      pauseFor: const Duration(seconds: 2),
+      onResult: _onSpeechResult,
+      onNoMatch: _onSpeechNotUnderstood,
+      onError: _onSpeechError,
+    );
+  }
+
+  void _onSpeechResult(String words, {required bool isFinal}) {
+    if (!mounted ||
+        _finished ||
+        _voiceReply != null ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    final trimmed = words.trim();
+    if (trimmed.isEmpty) return;
+    _silentRetries = 0;
+    if (!isFinal) {
+      if (_listeningState != ListeningBarState.listening) {
+        setState(() => _listeningState = ListeningBarState.listening);
+      }
+      return;
+    }
+    final prediction = VoiceIntentClassifier.classify(trimmed);
+    switch (prediction.intent) {
+      case VoiceIntent.confirmOk:
+        _finish(FallResponse.okay);
+      case VoiceIntent.sendSos:
+        _finish(FallResponse.help);
+      case VoiceIntent.callFamily:
+      case VoiceIntent.unknown:
+        _onSpeechNotUnderstood();
+    }
+  }
+
+  void _onSpeechNotUnderstood() {
+    if (!mounted || _finished || _voiceReply != null) return;
+    _silentRetries++;
+    setState(() => _listeningState = ListeningBarState.notUnderstood);
+    _relistenTimer?.cancel();
+    if (_silentRetries > _maxSilentRetries || _secondsRemaining <= 2) return;
+    _relistenTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted &&
+          !_finished &&
+          _voiceReply == null &&
+          !_fatalSpeechError &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        unawaited(_startSpeechListening(keepNotUnderstood: true));
+      }
+    });
+  }
+
+  void _onSpeechError(String error) {
+    if (!mounted || _finished || _voiceReply != null) return;
+    _fatalSpeechError = true;
+    _relistenTimer?.cancel();
+    setState(() => _listeningState = ListeningBarState.notUnderstood);
   }
 
   void _finish(FallResponse response) {
     if (_finished) return;
     _finished = true;
     _countdown.cancel();
+    _relistenTimer?.cancel();
+    unawaited(SpeechRecognition.cancel(owner: this));
     unawaited(TextToSpeech.stop(owner: this));
     unawaited(GranPalVibration.cancel(owner: this));
     final navigator = Navigator.of(context);
@@ -145,6 +243,8 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
 
   Future<void> _openVoiceReply() async {
     if (_finished || _voiceReply != null) return;
+    _relistenTimer?.cancel();
+    unawaited(SpeechRecognition.cancel(owner: this));
     unawaited(TextToSpeech.stop(owner: this));
     final route = DialogRoute<FallResponse>(
       context: context,
@@ -154,7 +254,13 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
     _voiceReply = route;
     final response = await Navigator.of(context).push(route);
     _voiceReply = null;
-    if (mounted && response != null) _finish(response);
+    if (!mounted) return;
+    if (response != null) {
+      _finish(response);
+    } else if (!_finished && !_fatalSpeechError) {
+      _silentRetries = 0;
+      unawaited(_startSpeechListening());
+    }
   }
 
   @override
@@ -193,6 +299,7 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
               const SizedBox(height: GranPalSpacing.space24),
               GranPalListeningBar(
                 hint: 'Say “I’m OK” or “Help”',
+                state: _listeningState,
                 onTap: _openVoiceReply,
               ),
               const SizedBox(height: GranPalSpacing.space24),

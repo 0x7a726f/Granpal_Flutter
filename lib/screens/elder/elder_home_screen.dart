@@ -19,6 +19,7 @@ class ElderHomeScreen extends StatelessWidget {
     required this.onOpenReminder,
     required this.onCallFamily,
     required this.onStartSos,
+    this.onOpenVoiceAssistant,
   });
 
   final GranPalRepository repository;
@@ -26,6 +27,7 @@ class ElderHomeScreen extends StatelessWidget {
   final ValueChanged<Medication> onOpenReminder;
   final ValueChanged<Caregiver> onCallFamily;
   final VoidCallback onStartSos;
+  final VoidCallback? onOpenVoiceAssistant;
 
   Future<void> _confirmSos(BuildContext context) async {
     final hasFamily = repository.activeElderCaregivers.any(
@@ -139,12 +141,12 @@ class ElderHomeScreen extends StatelessWidget {
                   ? null
                   : () => onCallFamily(caregiver!),
             ),
-            const GranPalActionButton(
+            GranPalActionButton(
               label: 'Voice assistant',
               icon: Icons.mic_none,
               style: ActionButtonStyle.secondary,
               size: ActionButtonSize.large,
-              onPressed: null,
+              onPressed: onOpenVoiceAssistant,
             ),
           ],
         ),

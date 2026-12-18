@@ -1,0 +1,1097 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:granpal/data/data.dart';
+import 'package:granpal/data/repositories/sqflite_granpal_database.dart';
+import 'package:granpal/main.dart';
+import 'package:granpal/screens/elder/fall_check_screen.dart';
+import 'package:granpal/screens/elder/medication_reminder_screen.dart';
+import 'package:granpal/screens/elder/voice_assistant_screen.dart';
+import 'package:granpal/services/route_observer.dart';
+import 'package:granpal/services/speech_recognition.dart';
+import 'package:granpal/services/text_to_speech.dart';
+import 'package:granpal/services/voice_intent_classifier.dart';
+import 'package:granpal/theme/theme.dart';
+import 'package:granpal/widgets/atoms/granpal_suggestion_chip.dart';
+import 'package:granpal/widgets/molecules/granpal_voice_hints.dart';
+import 'package:granpal/widgets/molecules/granpal_voice_indicator.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'support/android_stand_ins.dart';
+
+class _FakeTtsEngine implements SpeechEngine {
+  final List<String> spoken = [];
+  int stopCount = 0;
+  String? activeId;
+  bool autoComplete = true;
+
+  @override
+  void Function(String id)? onDone;
+
+  @override
+  Future<bool> speak(String id, String text) async {
+    spoken.add(text);
+    activeId = id;
+    if (autoComplete) {
+      Future<void>.microtask(() {
+        if (activeId == id) {
+          activeId = null;
+          onDone?.call(id);
+        }
+      });
+    }
+    return true;
+  }
+
+  void completeActive() {
+    final id = activeId;
+    if (id != null) {
+      activeId = null;
+      onDone?.call(id);
+    }
+  }
+
+  @override
+  Future<void> stop() async {
+    stopCount++;
+    activeId = null;
+  }
+}
+
+class _FakeSpeechRecognitionEngine implements SpeechRecognitionEngine {
+  bool available = true;
+  int startCount = 0;
+  int cancelCount = 0;
+  int stopCount = 0;
+  bool isListening = false;
+
+  SpeechTranscriptCallback? _onResult;
+  VoidCallback? _onNoMatch;
+  void Function(String error)? _onError;
+  VoidCallback? _onDone;
+
+  @override
+  Future<bool> startListening({
+    required SpeechTranscriptCallback onResult,
+    VoidCallback? onNoMatch,
+    void Function(String error)? onError,
+    VoidCallback? onDone,
+    Duration listenFor = const Duration(seconds: 12),
+    Duration pauseFor = const Duration(seconds: 3),
+  }) async {
+    startCount++;
+    if (!available) return false;
+    isListening = true;
+    _onResult = onResult;
+    _onNoMatch = onNoMatch;
+    _onError = onError;
+    _onDone = onDone;
+    return true;
+  }
+
+  void emitResult(String words, {bool isFinal = true}) {
+    if (isFinal) isListening = false;
+    _onResult?.call(words, isFinal: isFinal);
+  }
+
+  void emitNoMatch() {
+    isListening = false;
+    _onNoMatch?.call();
+  }
+
+  void emitError(String error) {
+    isListening = false;
+    _onError?.call(error);
+  }
+
+  void emitDone() {
+    isListening = false;
+    _onDone?.call();
+  }
+
+  @override
+  Future<void> stop() async {
+    stopCount++;
+    isListening = false;
+  }
+
+  @override
+  Future<void> cancel() async {
+    cancelCount++;
+    isListening = false;
+    _onResult = null;
+    _onNoMatch = null;
+    _onError = null;
+    _onDone = null;
+  }
+}
+
+void _setPhoneSize(WidgetTester tester) {
+  tester.view.physicalSize = const Size(412, 917);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+}
+
+Future<GranPalRepository> _elderRepo({bool voicePrompts = true}) async {
+  final db = InMemoryGranPalDatabase();
+  final repo = GranPalRepository(
+    db,
+    clock: () => DateTime(2026, 12, 18, 14, 5),
+  );
+  await repo.initialize();
+  await repo.selectRole(AppRole.elder);
+  if (!voicePrompts) {
+    await repo.updateElderSettings(voicePromptsEnabled: false);
+  }
+  return repo;
+}
+
+void main() {
+  tearDown(() {
+    useAndroidStandIns();
+    TextToSpeech.resetForTest();
+    SpeechRecognition.resetForTest();
+  });
+
+  group('VoiceIntentClassifier (bundled on-device ML model)', () {
+    test('classifies Figma chip phrases with high confidence', () {
+      expect(
+        VoiceIntentClassifier.classify('Call my daughter').intent,
+        VoiceIntent.callFamily,
+      );
+      expect(
+        VoiceIntentClassifier.classify('Send a help alert').intent,
+        VoiceIntent.sendSos,
+      );
+      expect(
+        VoiceIntentClassifier.classify('I’m fine').intent,
+        VoiceIntent.confirmOk,
+      );
+    });
+
+    test(
+      'handles unseen negation phrases safely ("I\'m not fine" -> sendSos)',
+      () {
+        for (final phrase in const [
+          "I'm not fine",
+          'I am not fine at all',
+          "I'm not okay",
+          "I don't feel well",
+          "I'm not alright",
+        ]) {
+          final pred = VoiceIntentClassifier.classify(phrase);
+          expect(
+            pred.intent,
+            VoiceIntent.sendSos,
+            reason: '$phrase should classify as sendSos, got ${pred.intent}',
+          );
+          expect(pred.confidence, greaterThanOrEqualTo(0.50));
+        }
+
+        // Negated SOS / false alarm phrases must NOT trigger SOS.
+        for (final phrase in const [
+          'Do not send SOS, it was a false alarm',
+          "I don't need help, everything is alright",
+          'All good here, no problem',
+          "No worries, I'm totally fine",
+        ]) {
+          final pred = VoiceIntentClassifier.classify(phrase);
+          expect(
+            pred.intent,
+            VoiceIntent.confirmOk,
+            reason: '$phrase should classify as confirmOk, got ${pred.intent}',
+          );
+        }
+      },
+    );
+
+    test('generalizes to unseen SOS, call family, and unrelated requests', () {
+      for (final phrase in const [
+        'Please send an SOS right now',
+        'I slipped in the bathroom and hurt my knee',
+        'Alert my family immediately',
+        'I feel really dizzy and might collapse',
+        'Can someone help me I fell',
+      ]) {
+        expect(
+          VoiceIntentClassifier.classify(phrase).intent,
+          VoiceIntent.sendSos,
+          reason: phrase,
+        );
+      }
+
+      for (final phrase in const [
+        'Could you ring Maria for me',
+        'Please dial my daughter',
+        'I would like to speak with Nikos',
+        'Put my son on the phone',
+        'Give my family a call',
+      ]) {
+        expect(
+          VoiceIntentClassifier.classify(phrase).intent,
+          VoiceIntent.callFamily,
+          reason: phrase,
+        );
+      }
+
+      for (final phrase in const [
+        "What's the forecast for the weekend",
+        'Play classical piano music',
+        'How many hours until sunset',
+        'Turn down the television volume',
+        'Order groceries for tomorrow',
+        'What year was Athens founded',
+        '',
+        '   ',
+        'qwerty zxcvbn',
+      ]) {
+        expect(
+          VoiceIntentClassifier.classify(phrase).intent,
+          VoiceIntent.unknown,
+          reason: phrase,
+        );
+      }
+    });
+
+    test('classifies E4 medication replies including negated phrases', () {
+      expect(
+        VoiceIntentClassifier.classifyMedicationReply(
+          'Yes I already swallowed my pill',
+        ).intent,
+        MedicationVoiceIntent.confirmTaken,
+      );
+      expect(
+        VoiceIntentClassifier.classifyMedicationReply('I just took the vitamin')
+            .intent,
+        MedicationVoiceIntent.confirmTaken,
+      );
+      expect(
+        VoiceIntentClassifier.classifyMedicationReply(
+          "I haven't taken my tablet yet",
+        ).intent,
+        MedicationVoiceIntent.snoozeLater,
+      );
+      expect(
+        VoiceIntentClassifier.classifyMedicationReply(
+          "No I didn't take my medicine",
+        ).intent,
+        MedicationVoiceIntent.snoozeLater,
+      );
+      expect(
+        VoiceIntentClassifier.classifyMedicationReply(
+          'Remind me again in fifteen minutes',
+        ).intent,
+        MedicationVoiceIntent.snoozeLater,
+      );
+      expect(
+        VoiceIntentClassifier.classifyMedicationReply(
+          'What is the weather forecast',
+        ).intent,
+        MedicationVoiceIntent.unknown,
+      );
+    });
+
+    test(
+      'rejects OOV first-person distress and non-confirmation phrases safely',
+      () {
+        // Emergency phrases and dotted/apostrophe-less inputs.
+        for (final phrase in const [
+          "I'm choking please help",
+          'I am having a heart attack',
+          "I'm stuck and can't walk",
+          'Please call 911',
+          'S.O.S.',
+        ]) {
+          expect(
+            VoiceIntentClassifier.classify(phrase).intent,
+            VoiceIntent.sendSos,
+            reason: phrase,
+          );
+        }
+
+        // Apostrophe-less negation and negated injury must NOT trigger SOS.
+        for (final phrase in const [
+          'dont send sos',
+          'o.k.',
+          "I'm not hurt at all",
+        ]) {
+          expect(
+            VoiceIntentClassifier.classify(phrase).intent,
+            VoiceIntent.confirmOk,
+            reason: phrase,
+          );
+        }
+
+        // OOV first-person utterances and bare stopwords must NEVER classify as
+        // confirmOk or sendSos.
+        for (final phrase in const [
+          "I'm hallucinating",
+          'I',
+          'I am',
+          'Good evening GranPal',
+        ]) {
+          expect(
+            VoiceIntentClassifier.classify(phrase).intent,
+            VoiceIntent.unknown,
+            reason: phrase,
+          );
+        }
+
+        // E4 medication safety: dropped, lost, distress, or bare stopwords must
+        // NEVER confirm a dose as taken!
+        for (final phrase in const [
+          'I dropped my tablet on the floor',
+          'I misplaced it',
+          'Skip it',
+          'I am out of pills',
+          'I feel dizzy and need help',
+          'it',
+          'I',
+        ]) {
+          expect(
+            VoiceIntentClassifier.classifyMedicationReply(phrase).intent,
+            MedicationVoiceIntent.unknown,
+            reason: phrase,
+          );
+        }
+        expect(
+          VoiceIntentClassifier.classifyMedicationReply(
+            'I forgot to take my medicine',
+          ).intent,
+          MedicationVoiceIntent.snoozeLater,
+        );
+      },
+    );
+  });
+
+  group('SpeechRecognition owner isolation', () {
+    test('outgoing owner cancel does not stop newer owner session', () async {
+      final fake = _FakeSpeechRecognitionEngine();
+      SpeechRecognition.engine = fake;
+      final oldOwner = Object();
+      final newOwner = Object();
+      final received = <String>[];
+
+      await SpeechRecognition.startListening(
+        owner: oldOwner,
+        onResult: (words, {required isFinal}) => received.add('old:$words'),
+      );
+      await SpeechRecognition.startListening(
+        owner: newOwner,
+        onResult: (words, {required isFinal}) => received.add('new:$words'),
+      );
+
+      // Stale owner calls cancel -> must be ignored.
+      await SpeechRecognition.cancel(owner: oldOwner);
+      expect(fake.isListening, isTrue);
+
+      fake.emitResult('I am fine');
+      expect(received, ['new:I am fine']);
+    });
+  });
+
+  group('Stage 11 Figma atoms & molecules', () {
+    testWidgets('GranPalSuggestionChip is 44 dp high, pill, 20 dp mic icon', (
+      tester,
+    ) async {
+      var tapped = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GranPalTheme.light(),
+          home: Scaffold(
+            body: Center(
+              child: GranPalSuggestionChip(
+                label: '“Call my daughter”',
+                onTap: () => tapped = true,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final chipRect = tester.getRect(find.byType(GranPalSuggestionChip));
+      expect(chipRect.height, equals(44));
+      final icon = tester.widget<Icon>(find.byIcon(Icons.mic_none));
+      expect(icon.size, equals(20));
+
+      final material = tester.widget<Material>(
+        find.descendant(
+          of: find.byType(GranPalSuggestionChip),
+          matching: find.byType(Material),
+        ),
+      );
+      expect(material.shape, isA<StadiumBorder>());
+
+      await tester.tap(find.byType(GranPalSuggestionChip));
+      expect(tapped, isTrue);
+    });
+
+    testWidgets('GranPalVoiceIndicator renders 170 dp circle and 3 states', (
+      tester,
+    ) async {
+      for (final (state, expectedText) in const [
+        (VoiceIndicatorState.listening, 'Listening…'),
+        (VoiceIndicatorState.processing, 'Processing…'),
+        (VoiceIndicatorState.notUnderstood, 'Please repeat'),
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: GranPalTheme.light(),
+            home: Scaffold(
+              body: Center(child: GranPalVoiceIndicator(state: state)),
+            ),
+          ),
+        );
+        expect(find.text(expectedText), findsOneWidget);
+        final rect = tester.getRect(find.byType(GranPalVoiceIndicator));
+        expect(rect.width, equals(170));
+        expect(rect.height, equals(170));
+      }
+    });
+
+    testWidgets('GranPalVoiceHints displays overline and 3 tappable chips', (
+      tester,
+    ) async {
+      VoicePromptOption? chosen;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GranPalTheme.light(),
+          home: Scaffold(
+            body: GranPalVoiceHints(
+              options: GranPalDemoConstants.voiceAssistantOptions,
+              onOptionSelected: (option) => chosen = option,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('YOU CAN SAY'), findsOneWidget);
+      expect(find.text('“Call my daughter”'), findsOneWidget);
+      expect(find.text('“Send a help alert”'), findsOneWidget);
+      expect(find.text('“I’m fine”'), findsOneWidget);
+
+      await tester.tap(find.text('“Send a help alert”'));
+      expect(chosen?.action, VoiceCommandAction.sendSos);
+    });
+  });
+
+  group('E3 Voice Assistant screen & end-to-end flows', () {
+    testWidgets(
+      'waits for TTS greeting before listening, and "I\'m fine" shows Processing then returns to E1',
+      (tester) async {
+        _setPhoneSize(tester);
+        final tts = _FakeTtsEngine()..autoComplete = false;
+        final stt = _FakeSpeechRecognitionEngine();
+        TextToSpeech.engine = tts;
+        SpeechRecognition.engine = stt;
+
+        final repo = await _elderRepo();
+        VoiceAssistantOutcome? outcome;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: GranPalTheme.light(),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () async {
+                    outcome = await Navigator.of(context)
+                        .push<VoiceAssistantOutcome>(
+                          MaterialPageRoute(
+                            builder: (_) => VoiceAssistantScreen(
+                              repository: repo,
+                              onCallFamily: (_, _) async {},
+                              processingDelay: const Duration(
+                                milliseconds: 200,
+                              ),
+                            ),
+                          ),
+                        );
+                  },
+                  child: const Text('Open E3'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open E3'));
+        await tester.pumpAndSettle();
+
+        expect(tts.spoken, ['How can I help?']);
+        // Mic waits until TTS greeting finishes so Android does not hear itself.
+        expect(stt.startCount, 0);
+
+        tts.completeActive();
+        await tester.pump();
+        expect(stt.startCount, 1);
+        expect(find.text('Listening…'), findsOneWidget);
+
+        // Speak "I'm fine" -> Processing… -> returns confirmOk with spoken reply.
+        stt.emitResult("I'm fine");
+        await tester.pump();
+        expect(find.text('Processing…'), findsOneWidget);
+
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pumpAndSettle();
+
+        expect(outcome, VoiceAssistantOutcome.confirmOk);
+        expect(tts.spoken.last, 'Glad you’re okay. Returning home.');
+        expect(repo.activeEmergencyAlert, isNull);
+      },
+    );
+
+    testWidgets(
+      'chip "Send a help alert" and bottom Send SOS always confirm first; cancelling sends nothing',
+      (tester) async {
+        _setPhoneSize(tester);
+        final tts = _FakeTtsEngine();
+        final stt = _FakeSpeechRecognitionEngine();
+        TextToSpeech.engine = tts;
+        SpeechRecognition.engine = stt;
+
+        final repo = await _elderRepo();
+        final initialAlertCount = repo.alerts.length;
+        VoiceAssistantOutcome? outcome;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: GranPalTheme.light(),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () async {
+                    outcome = await Navigator.of(context)
+                        .push<VoiceAssistantOutcome>(
+                          MaterialPageRoute(
+                            builder: (_) => VoiceAssistantScreen(
+                              repository: repo,
+                              onCallFamily: (_, _) async {},
+                              processingDelay: const Duration(milliseconds: 50),
+                            ),
+                          ),
+                        );
+                  },
+                  child: const Text('Open E3'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open E3'));
+        await tester.pumpAndSettle();
+
+        // Tap the Figma suggestion chip -> Processing -> confirmation dialog.
+        await tester.tap(find.text('“Send a help alert”'));
+        await tester.pump();
+        expect(find.text('Processing…'), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 80));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Send SOS to Maria and Nikos?'), findsOneWidget);
+
+        // Cancel inside the dialog -> sends nothing, stays on E3.
+        await tester.tap(
+          find.descendant(
+            of: find.byType(Dialog),
+            matching: find.text('Cancel'),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(outcome, isNull);
+        expect(repo.alerts.length, initialAlertCount);
+        expect(find.text('SOS cancelled. Nothing was sent.'), findsOneWidget);
+
+        // Bottom emergency Send SOS button also asks for confirmation first.
+        await tester.ensureVisible(find.text('Send SOS'));
+        await tester.tap(find.text('Send SOS'));
+        await tester.pumpAndSettle();
+        expect(find.text('Send SOS to Maria and Nikos?'), findsOneWidget);
+
+        // Confirm -> returns sendSos.
+        await tester.tap(
+          find.descendant(
+            of: find.byType(Dialog),
+            matching: find.text('Send SOS'),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(outcome, VoiceAssistantOutcome.sendSos);
+        expect(tts.spoken.last, 'Sending SOS alert now.');
+      },
+    );
+
+    testWidgets(
+      'typed "I\'m not fine" -> confirm SOS -> opens E5 and C5 shows voice-assistant explanation',
+      (tester) async {
+        _setPhoneSize(tester);
+        final db = InMemoryGranPalDatabase();
+        DateTime clock() => DateTime(2026, 12, 18, 14, 5);
+        await tester.pumpWidget(GranPalApp(database: db, clock: clock));
+        await tester.pumpAndSettle();
+
+        // Pick elder role on S0.
+        await tester.tap(find.text(AppRole.elder.label));
+        await tester.pumpAndSettle();
+
+        // Tap Voice assistant on E1.
+        await tester.ensureVisible(find.text('Voice assistant'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Voice assistant'));
+        await tester.pumpAndSettle();
+        expect(find.text('How can I help?'), findsOneWidget);
+
+        // Tap the top-bar keyboard action and type "I'm not fine".
+        await tester.tap(find.byTooltip('Type a phrase'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), "I'm not fine");
+        await tester.tap(find.text('Send'));
+        await tester.pump();
+        expect(find.text('Processing…'), findsOneWidget);
+
+        // Wait for processing delay -> confirmation dialog appears.
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pumpAndSettle();
+        expect(find.text('Send SOS to Maria and Nikos?'), findsOneWidget);
+
+        // Confirm Send SOS -> E5 opens with a voice-SOS alert.
+        await tester.tap(
+          find.descendant(
+            of: find.byType(Dialog),
+            matching: find.text('Send SOS'),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        expect(find.text('SOS sent'), findsOneWidget);
+
+        // Switch role to Caregiver via Demo Controls and inspect C5 banner.
+        // Pop back to E1 first (Android Back), then open Demo Controls.
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        await tester.longPress(find.text('GranPal'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Switch role (keep data)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(AppRole.caregiver.label));
+        await tester.pumpAndSettle();
+
+        // Tap the active emergency card on C1 to open C5.
+        await tester.tap(find.text('Grandpa needs help'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Asked for help through the voice assistant.'),
+          findsOneWidget,
+        );
+        expect(find.text('Held the SOS button for 2 seconds.'), findsNothing);
+      },
+    );
+
+    testWidgets('unrelated phrase shows Please repeat and sends nothing', (
+      tester,
+    ) async {
+      _setPhoneSize(tester);
+      final tts = _FakeTtsEngine();
+      final stt = _FakeSpeechRecognitionEngine();
+      TextToSpeech.engine = tts;
+      SpeechRecognition.engine = stt;
+
+      final repo = await _elderRepo();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GranPalTheme.light(),
+          home: VoiceAssistantScreen(
+            repository: repo,
+            onCallFamily: (_, _) async {},
+            processingDelay: const Duration(milliseconds: 50),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      stt.emitResult('What is the weather tomorrow?');
+      await tester.pump();
+      expect(find.text('Processing…'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.pump();
+
+      expect(find.text('Please repeat'), findsOneWidget);
+      expect(repo.activeEmergencyAlert, isNull);
+    });
+
+    testWidgets('call family via speech opens dialer for Maria', (
+      tester,
+    ) async {
+      _setPhoneSize(tester);
+      final tts = _FakeTtsEngine();
+      final stt = _FakeSpeechRecognitionEngine();
+      TextToSpeech.engine = tts;
+      SpeechRecognition.engine = stt;
+
+      final repo = await _elderRepo();
+      Caregiver? calledCaregiver;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GranPalTheme.light(),
+          home: VoiceAssistantScreen(
+            repository: repo,
+            onCallFamily: (_, caregiver) async {
+              calledCaregiver = caregiver;
+            },
+            processingDelay: const Duration(milliseconds: 50),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      stt.emitResult('Could you ring Maria for me');
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.pumpAndSettle();
+
+      expect(calledCaregiver?.name, 'Maria');
+      expect(tts.spoken, contains('Calling Maria.'));
+    });
+
+    testWidgets('respects C8 Voice prompts off and scales cleanly at 1.6x', (
+      tester,
+    ) async {
+      _setPhoneSize(tester);
+      final tts = _FakeTtsEngine();
+      final stt = _FakeSpeechRecognitionEngine();
+      TextToSpeech.engine = tts;
+      SpeechRecognition.engine = stt;
+
+      final repo = await _elderRepo(voicePrompts: false);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GranPalTheme.light(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(1.6)),
+            child: child!,
+          ),
+          home: VoiceAssistantScreen(
+            repository: repo,
+            onCallFamily: (_, _) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tts.spoken, isEmpty);
+      expect(stt.startCount, 1);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('E2 and E4 listening bar speech wiring', () {
+    testWidgets(
+      'E2 shows "Sorry, I didn’t catch that" on unknown speech and resolves on "I\'m not fine" or "I\'m OK"',
+      (tester) async {
+        _setPhoneSize(tester);
+        final stt = _FakeSpeechRecognitionEngine();
+        SpeechRecognition.engine = stt;
+
+        FallResponse? result;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: GranPalTheme.light(),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () async {
+                    result = await Navigator.of(context).push<FallResponse>(
+                      MaterialPageRoute(
+                        builder: (_) => const FallCheckScreen(
+                          alertRecipients: 'Maria and Nikos',
+                          voicePromptsEnabled: false,
+                          vibrationEnabled: false,
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text('Open E2'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open E2'));
+        await tester.pumpAndSettle();
+        expect(stt.startCount, 1);
+
+        // Unrecognized phrase turns listening bar to "Sorry, I didn’t catch that".
+        stt.emitResult('Play some radio');
+        await tester.pump();
+        expect(find.text('Sorry, I didn’t catch that'), findsOneWidget);
+
+        // Wait for silent relisten, then say "I'm not fine" -> FallResponse.help.
+        await tester.pump(const Duration(milliseconds: 1300));
+        expect(stt.startCount, 2);
+        stt.emitResult("I'm not fine");
+        await tester.pumpAndSettle();
+        expect(result, FallResponse.help);
+      },
+    );
+
+    testWidgets(
+      'E4 shows "Sorry, I didn’t catch that" on unknown speech, snoozes on negation, and confirms on taken',
+      (tester) async {
+        _setPhoneSize(tester);
+        final stt = _FakeSpeechRecognitionEngine();
+        SpeechRecognition.engine = stt;
+
+        final medication = GranPalSeedData.build(
+          referenceTime: DateTime(2026, 12, 18, 14, 5),
+        ).medications[1];
+        var confirmed = 0;
+        var snoozed = 0;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: GranPalTheme.light(),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () {
+                    Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => MedicationReminderScreen(
+                          medication: medication,
+                          voicePromptsEnabled: false,
+                          vibrationEnabled: false,
+                          onConfirm: () async => confirmed++,
+                          onLater: () async => snoozed++,
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text('Open E4'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open E4'));
+        await tester.pumpAndSettle();
+        expect(stt.startCount, 1);
+
+        // Unrelated speech -> "Sorry, I didn’t catch that".
+        stt.emitResult('What time is it');
+        await tester.pump();
+        expect(find.text('Sorry, I didn’t catch that'), findsOneWidget);
+
+        // Wait for relisten -> negated phrase must snooze, NOT confirm!
+        await tester.pump(const Duration(milliseconds: 1300));
+        stt.emitResult("I haven't taken my tablet yet");
+        await tester.pumpAndSettle();
+        expect(confirmed, 0);
+        expect(snoozed, 1);
+
+        // Reopen and say "Yes I already swallowed my pill" -> confirms!
+        await tester.tap(find.text('Open E4'));
+        await tester.pumpAndSettle();
+        stt.emitResult('Yes I already swallowed my pill');
+        await tester.pumpAndSettle();
+        expect(confirmed, 1);
+      },
+    );
+
+    testWidgets(
+      'silent doneNoResult recovers on E3 (with 2-retry cap + Listen again) and fatal errors stop looping on E2/E4',
+      (tester) async {
+        _setPhoneSize(tester);
+        final stt = _FakeSpeechRecognitionEngine();
+        SpeechRecognition.engine = stt;
+
+        final repo = await _elderRepo(voicePrompts: false);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: GranPalTheme.light(),
+            navigatorObservers: [granPalRouteObserver],
+            home: VoiceAssistantScreen(
+              repository: repo,
+              onCallFamily: (_, _) async {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(stt.startCount, 1);
+
+        // First silent done -> Please repeat + schedules 1 retry after 1.2 s.
+        stt.emitDone();
+        await tester.pump();
+        expect(find.text('Please repeat'), findsOneWidget);
+        expect(find.text('Listen again'), findsNothing);
+
+        await tester.pump(const Duration(milliseconds: 1300));
+        expect(stt.startCount, 2);
+
+        // Second silent done -> hits 2-retry cap, stops auto-retrying, shows
+        // Listen again button.
+        stt.emitDone();
+        await tester.pump();
+        expect(find.text('Listen again'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 3));
+        expect(stt.startCount, 2);
+
+        // Tapping Listen again restarts the mic cleanly.
+        await tester.tap(find.text('Listen again'));
+        await tester.pump();
+        expect(stt.startCount, 3);
+        expect(find.text('Listening…'), findsOneWidget);
+
+        // Fatal error on E4 stops retries instead of looping endlessly.
+        final med = repo.medications[1];
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: GranPalTheme.light(),
+            navigatorObservers: [granPalRouteObserver],
+            home: MedicationReminderScreen(
+              medication: med,
+              voicePromptsEnabled: false,
+              vibrationEnabled: false,
+              onConfirm: () async {},
+              onLater: () async {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final countBeforeError = stt.startCount;
+        stt.emitError('error_network');
+        await tester.pump();
+        expect(find.text('Sorry, I didn’t catch that'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 5));
+        expect(stt.startCount, countBeforeError);
+      },
+    );
+
+    testWidgets(
+      'E2 pushed over E3 during processing cancels E3 safely and E3 resumes listening when E2 returns OK',
+      (tester) async {
+        _setPhoneSize(tester);
+        final stt = _FakeSpeechRecognitionEngine();
+        SpeechRecognition.engine = stt;
+        final repo = await _elderRepo(voicePrompts: false);
+        final navKey = GlobalKey<NavigatorState>();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            navigatorKey: navKey,
+            navigatorObservers: [granPalRouteObserver],
+            theme: GranPalTheme.light(),
+            home: VoiceAssistantScreen(
+              repository: repo,
+              onCallFamily: (_, _) async {},
+              processingDelay: const Duration(milliseconds: 400),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(stt.startCount, 1);
+
+        // Start processing "I'm fine" on E3 (400 ms delay).
+        stt.emitResult("I'm fine");
+        await tester.pump();
+        expect(find.text('Processing…'), findsOneWidget);
+
+        // A fall pushes E2 on top of E3 mid-processing.
+        FallResponse? fallResult;
+        navKey.currentState!
+            .push<FallResponse>(
+              MaterialPageRoute(
+                builder: (_) => const FallCheckScreen(
+                  alertRecipients: 'Maria and Nikos',
+                  voicePromptsEnabled: false,
+                  vibrationEnabled: false,
+                ),
+              ),
+            )
+            .then((value) => fallResult = value);
+        await tester.pumpAndSettle();
+        expect(find.text('Are you okay?'), findsOneWidget);
+
+        // Advance well past E3's 400 ms processing delay: E2 must stay open with
+        // no _TypeError crash and E3 must NOT steal the mic.
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(find.text('Are you okay?'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // Answer "I'm OK" on E2 -> pops cleanly back to E3 and resumes E3 mic.
+        final startsBeforePop = stt.startCount;
+        await tester.tap(find.text('I’m OK'));
+        await tester.pumpAndSettle();
+        expect(fallResult, FallResponse.okay);
+        expect(find.text('How can I help?'), findsOneWidget);
+        expect(stt.startCount, greaterThan(startsBeforePop));
+      },
+    );
+
+    testWidgets('E4 restarts speech listening after a save error', (
+      tester,
+    ) async {
+      _setPhoneSize(tester);
+      final stt = _FakeSpeechRecognitionEngine();
+      SpeechRecognition.engine = stt;
+      final med = GranPalSeedData.build(
+        referenceTime: DateTime(2026, 12, 18, 14, 5),
+      ).medications[1];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GranPalTheme.light(),
+          navigatorObservers: [granPalRouteObserver],
+          home: MedicationReminderScreen(
+            medication: med,
+            voicePromptsEnabled: false,
+            vibrationEnabled: false,
+            onConfirm: () async => throw Exception('db busy'),
+            onLater: () async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(stt.startCount, 1);
+
+      stt.emitResult('I took it');
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Could not save your response. Try again.'),
+        findsOneWidget,
+      );
+      expect(stt.startCount, 2);
+    });
+
+    test('voice SOS explanation persists cleanly through SQLite', () async {
+      sqfliteFfiInit();
+      final db = SqfliteGranPalDatabase(
+        factory: databaseFactoryFfi,
+        path: inMemoryDatabasePath,
+        singleInstance: false,
+      );
+      addTearDown(db.close);
+      final repo = GranPalRepository(
+        db,
+        clock: () => DateTime(2026, 12, 18, 14, 10),
+      );
+      await repo.initialize();
+
+      final saved = await repo.triggerSos(viaVoice: true);
+      expect(saved.type, AlertType.sosSent);
+      expect(saved.subtitle, 'Emergency SOS sent by voice');
+      expect(saved.detailText, 'Asked for help through the voice assistant.');
+
+      await repo.reload();
+      final reloaded = repo.alerts.firstWhere((a) => a.id == saved.id);
+      expect(
+        reloaded.detailText,
+        'Asked for help through the voice assistant.',
+      );
+      expect(reloaded.subtitle, 'Emergency SOS sent by voice');
+    });
+  });
+}
