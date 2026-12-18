@@ -8,14 +8,16 @@ class GranPalTopAppBar extends StatelessWidget implements PreferredSizeWidget {
     super.key,
     required this.title,
     this.onTitleLongPress,
+    this.actions,
   }) : _showBack = false;
 
-  const GranPalTopAppBar.subpage({super.key, required this.title})
+  const GranPalTopAppBar.subpage({super.key, required this.title, this.actions})
     : onTitleLongPress = null,
       _showBack = true;
 
   final String title;
   final VoidCallback? onTitleLongPress;
+  final List<Widget>? actions;
   final bool _showBack;
 
   static const double _backInset = GranPalSpacing.space8;
@@ -53,6 +55,9 @@ class GranPalTopAppBar extends StatelessWidget implements PreferredSizeWidget {
               ),
             )
           : null,
+      actions: actions == null
+          ? null
+          : [...actions!, const SizedBox(width: _backInset)],
     );
   }
 }

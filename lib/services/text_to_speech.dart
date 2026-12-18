@@ -34,6 +34,7 @@ class FlutterTtsSpeechEngine implements SpeechEngine {
     final tts = FlutterTts();
     tts.setCompletionHandler(_finished);
     tts.setErrorHandler((_) => _finished());
+    tts.setCancelHandler(_finished);
     // US English, or any English voice when the US voice is missing.
     if (await tts.setLanguage('en-US') != 1) {
       await tts.setLanguage('en');

@@ -31,11 +31,18 @@ class GranPalRepository extends ChangeNotifier {
   List<Medication> _medications = const [];
   List<DoseConfirmation> _doseConfirmations = const [];
   List<AlertEvent> _alerts = const [];
+  List<AlertEvent> _initialMissedDoseAlerts = const [];
   AppSettings _settings = const AppSettings();
 
   bool get isLoaded => _isLoaded;
   AppSettings get settings => _settings;
   AppRole? get selectedRole => _settings.selectedRole;
+
+  /// Missed-dose alerts newly created during the most recent [initialize]
+  /// pass (for example when reopening the app after a dose became 60 minutes
+  /// overdue), excluding historical alerts already persisted before startup.
+  List<AlertEvent> get initialMissedDoseAlerts =>
+      List.unmodifiable(_initialMissedDoseAlerts);
 
   List<Person> get people => List.unmodifiable(_people);
   List<Caregiver> get caregivers => List.unmodifiable(_caregivers);
@@ -223,7 +230,16 @@ class GranPalRepository extends ChangeNotifier {
     await _database.initialize(referenceTime: now);
     await _reload();
     _loadedMedicationDay = medicationDayKey(now);
-    await _markOverdueDosesMissed();
+    final missed = await _markOverdueDosesMissed();
+    _initialMissedDoseAlerts = missed.alerts;
+  }
+
+  /// Reloads all cached tables from the underlying database (used when the
+  /// background fall-detection isolate writes a GPS fix or emergency alert to
+  /// SQLite while the app was paused).
+  Future<void> reload() async {
+    if (!_isLoaded) return;
+    await _reload();
   }
 
   /// Refreshes today's dose state when returning to the app after midnight.
@@ -241,7 +257,7 @@ class GranPalRepository extends ChangeNotifier {
     if (loadedDay == null) return const [];
     if (medicationDayKey(_clock()) > loadedDay) {
       await initialize();
-      return const [];
+      return _initialMissedDoseAlerts;
     }
     final result = await _markOverdueDosesMissed();
     if (!result.changed) notifyListeners();
@@ -362,7 +378,10 @@ class GranPalRepository extends ChangeNotifier {
 
   /// Demo Controls (D5): wipe all edits back to clean seeded defaults + S0.
   Future<void> resetDemoData() async {
-    await _database.resetToSeedData(referenceTime: _clock());
+    final now = _clock();
+    await _database.resetToSeedData(referenceTime: now);
+    _initialMissedDoseAlerts = const [];
+    _loadedMedicationDay = medicationDayKey(now);
     await _reload();
   }
 
@@ -598,9 +617,13 @@ class GranPalRepository extends ChangeNotifier {
 
   /// Elder triggers SOS (E1 2s hold, E2 "I need help", or E3 "Send SOS").
   /// If an emergency is already open, returns it instead of adding another.
+  /// Passing [alertId] makes cross-isolate fall escalation idempotent.
+  /// Passing [viaVoice] gives voice-assistant SOS its own C5 explanation.
   Future<AlertEvent> triggerSos({
     AlertType type = AlertType.sosSent,
     DeliveryStatus initialStatus = DeliveryStatus.sending,
+    String? alertId,
+    bool viaVoice = false,
   }) async {
     // One emergency at a time: a fall or a second SOS while an alert is
     // still open returns that alert, so cancelling it clears everything.
@@ -624,7 +647,7 @@ class GranPalRepository extends ChangeNotifier {
     final isFallNoResponse = type == AlertType.possibleFallNoResponse;
     final isHelpRequested = type == AlertType.helpRequested;
     final alert = AlertEvent(
-      id: _nextId('alert'),
+      id: alertId ?? _nextId('alert'),
       elderId: elder.id,
       type: type,
       tone: AlertTone.danger,
@@ -632,13 +655,19 @@ class GranPalRepository extends ChangeNotifier {
       subtitle: switch (type) {
         AlertType.possibleFallNoResponse => 'No answer to the safety check',
         AlertType.helpRequested => '${elder.name} asked for help',
-        _ => 'Emergency SOS sent by ${elder.name}',
+        _ =>
+          viaVoice
+              ? 'Emergency SOS sent by voice'
+              : 'Emergency SOS sent by ${elder.name}',
       },
-      // Fixed explanations of the Figma Alert Banner variants (93:550).
+      // Fixed explanations of the Figma Alert Banner variants (93:550), plus
+      // a distinct explanation for voice-triggered SOS (Stage 9/11).
       detailText: isFallNoResponse
           ? 'No answer to the safety check within 20 seconds.'
           : isHelpRequested
           ? 'Answered “I need help” after a possible fall.'
+          : viaVoice
+          ? 'Asked for help through the voice assistant.'
           : 'Held the SOS button for 2 seconds.',
       timestamp: now,
       location: _sharedLocation(elder),
@@ -722,10 +751,11 @@ class GranPalRepository extends ChangeNotifier {
   }
 
   /// Elder answers 'I’m OK' on E2 fall safety check.
-  Future<AlertEvent> recordFallCheckOk() async {
+  /// Passing [alertId] makes cross-isolate banner resolution idempotent.
+  Future<AlertEvent> recordFallCheckOk({String? alertId}) async {
     final elder = activeElder;
     final alert = AlertEvent(
-      id: _nextId('alert'),
+      id: alertId ?? _nextId('alert'),
       elderId: elder.id,
       type: AlertType.possibleFallOk,
       tone: AlertTone.success,

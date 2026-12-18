@@ -137,7 +137,6 @@ class PackageLocationEngine implements LocationEngine {
   }
 
   /// A short "Street, City" label, like the seeded "Near Syntagma, Athens".
-  @visibleForTesting
   static String? formatPlacemark(Placemark? place) {
     if (place == null) return null;
     String? firstFilled(List<String?> values) {

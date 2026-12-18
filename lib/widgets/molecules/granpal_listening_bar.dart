@@ -7,8 +7,9 @@ enum ListeningBarState { listening, notUnderstood }
 
 /// GranPal Listening Bar (Figma molecule 94:543): mic badge, title, hint and
 /// a waveform, shown inside a screen that is already asking a question (E2,
-/// E4). Until speech input arrives (Stage 11), tapping it opens the voice
-/// response simulation. The screen buttons stay as the fallback.
+/// E4). Live speech input listens automatically on Android; tapping the bar
+/// opens the voice response choices as a touch fallback. The screen buttons
+/// stay as the primary touch fallback.
 class GranPalListeningBar extends StatelessWidget {
   const GranPalListeningBar({
     super.key,
@@ -101,7 +102,7 @@ class GranPalListeningBar extends StatelessWidget {
 
     return Semantics(
       button: onTap != null,
-      hint: onTap == null ? null : 'Opens the voice response simulation',
+      hint: onTap == null ? null : 'Choose a voice response by touch',
       child: Material(
         color: GranPalColors.bgSurface,
         shape: RoundedRectangleBorder(

@@ -78,8 +78,8 @@ class GranPalActionDialog<T> extends StatelessWidget {
   }
 }
 
-/// Voice response simulation (Figma E2 198:1605, E4 198:1607): until speech
-/// input arrives in Stage 11, Grandpa picks the phrase he would say.
+/// Touch fallback choices for the E2 and E4 listening bars (Figma E2 198:1605,
+/// E4 198:1607) when speech input is unavailable or Grandpa prefers to tap.
 class GranPalVoiceReplyDialog<T> extends StatelessWidget {
   const GranPalVoiceReplyDialog({super.key, required this.choices});
 

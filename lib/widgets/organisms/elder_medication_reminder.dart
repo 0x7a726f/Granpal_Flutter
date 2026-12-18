@@ -20,6 +20,7 @@ class ElderMedicationReminder extends StatelessWidget {
     required this.onConfirm,
     required this.onLater,
     required this.onVoiceReply,
+    this.listeningState = ListeningBarState.listening,
     this.isDue = true,
     this.errorText,
   });
@@ -28,6 +29,7 @@ class ElderMedicationReminder extends StatelessWidget {
   final VoidCallback? onConfirm;
   final VoidCallback? onLater;
   final VoidCallback? onVoiceReply;
+  final ListeningBarState listeningState;
   final bool isDue;
   final String? errorText;
 
@@ -54,6 +56,7 @@ class ElderMedicationReminder extends StatelessWidget {
         ),
         GranPalListeningBar(
           hint: 'Say “I’ve taken it” or “Later”',
+          state: listeningState,
           onTap: onVoiceReply,
         ),
         if (errorText case final error?)
