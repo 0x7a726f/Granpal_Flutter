@@ -110,6 +110,10 @@ class GranPalMapCard extends StatefulWidget {
 class _GranPalMapCardState extends State<GranPalMapCard> {
   final MapController _controller = MapController();
 
+  /// Preserves the FlutterMap camera and OpenStreetMap tile provider when
+  /// [GranPalMapCard.fitHeight] toggles the Flexible wrapper around the map.
+  final GlobalKey _mapKey = GlobalKey();
+
   @override
   void didUpdateWidget(GranPalMapCard oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -149,6 +153,7 @@ class _GranPalMapCardState extends State<GranPalMapCard> {
         'No location has been shared.';
 
     Widget map = ClipRRect(
+      key: _mapKey,
       borderRadius: BorderRadius.circular(GranPalRadii.radius16),
       child: SizedBox(
         height: widget.fitHeight ? double.infinity : widget.size.mapHeight,

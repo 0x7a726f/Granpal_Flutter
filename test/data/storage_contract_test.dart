@@ -228,8 +228,114 @@ void main() {
         );
         expect(back.todayStatus, MedicationStatus.pending);
       });
+
+      test('a multi-day gap backfills missed doses for daily, weekly, and accepted F14 schedules', () async {
+        final database = storage.open();
+        // Thursday 10 Dec 2026, 14:05: Morning is confirmed, Vitamin D is
+        // pending (with F14 suggestion to 14:30), Evening is upcoming.
+        var repository = await _repo(database, DateTime(2026, 12, 10, 14, 5));
+        final weekly = await repository.addMedication(
+          name: 'Calcium',
+          dosage: '1 tablet',
+          scheduledHour: 9,
+          scheduledMinute: 0,
+          frequency: MedicationFrequency.weekly,
+        );
+        await repository.acceptReminderSuggestion(
+          repository.reminderSuggestions.single,
+        );
+
+        // Skip 4 days: reopen on Monday 14 Dec 2026 at 08:30.
+        repository = await _repo(
+          await storage.reopen(),
+          DateTime(2026, 12, 14, 8, 30),
+        );
+
+        DoseConfirmation? byId(String id) => repository.doseConfirmations
+            .where((dose) => dose.id == id)
+            .firstOrNull;
+
+        // Daily unconfirmed on 10 Dec (Evening): missed on 10, 11, 12, 13 Dec.
+        for (final day in [10, 11, 12, 13]) {
+          final dose = byId('conf_med_evening_202612$day');
+          expect(dose, isNotNull, reason: 'Evening missed on Dec $day');
+          expect(dose!.wasMissed, isTrue);
+          expect((dose.scheduledHour, dose.scheduledMinute), (20, 0));
+          expect(dose.recordedAt, DateTime(2026, 12, day, 20, 0));
+        }
+
+        // Daily confirmed on 10 Dec (Morning): no missed entry on 10 Dec,
+        // missed on 11, 12, 13 Dec only.
+        expect(byId('conf_med_morning_20261210'), isNull);
+        expect(byId('conf_morning_d0')?.wasMissed, isFalse);
+        for (final day in [11, 12, 13]) {
+          final dose = byId('conf_med_morning_202612$day');
+          expect(dose, isNotNull, reason: 'Morning missed on Dec $day');
+          expect(dose!.wasMissed, isTrue);
+          expect((dose.scheduledHour, dose.scheduledMinute), (8, 0));
+        }
+
+        // Accepted F14 schedule (Vitamin D -> 14:30 from 11 Dec):
+        // 10 Dec stays 14:00; 11, 12, 13 Dec record missed at 14:30.
+        final dec10VitD = byId('conf_med_vitamin_d_20261210');
+        expect(dec10VitD?.wasMissed, isTrue);
+        expect((dec10VitD?.scheduledHour, dec10VitD?.scheduledMinute), (14, 0));
+        expect(dec10VitD?.recordedAt, DateTime(2026, 12, 10, 14, 0));
+        for (final day in [11, 12, 13]) {
+          final dose = byId('conf_med_vitamin_d_202612$day');
+          expect(dose, isNotNull, reason: 'Vitamin D missed on Dec $day');
+          expect(dose!.wasMissed, isTrue);
+          expect((dose.scheduledHour, dose.scheduledMinute), (14, 30));
+          expect(dose.recordedAt, DateTime(2026, 12, day, 14, 30));
+        }
+
+        // Weekly (added Thursday 10 Dec): missed on Thursday 10 Dec only, not Fri–Sun.
+        expect(byId('conf_${weekly.id}_20261210')?.wasMissed, isTrue);
+        for (final day in [11, 12, 13]) {
+          expect(byId('conf_${weekly.id}_202612$day'), isNull);
+        }
+
+        // Jump 6 more days to Sunday 20 Dec: Weekly misses only Thursday 17 Dec.
+        repository = await _repo(
+          await storage.reopen(),
+          DateTime(2026, 12, 20, 8, 30),
+        );
+        expect(byId('conf_${weekly.id}_20261217')?.wasMissed, isTrue);
+        for (final day in [14, 15, 16, 18, 19]) {
+          expect(byId('conf_${weekly.id}_202612$day'), isNull);
+        }
+      });
     });
   }
+
+  test('missedDoseConfirmationsForRange caps huge clock jumps to 90 days', () {
+    const med = Medication(
+      id: 'med_test',
+      elderId: 'grandpa',
+      name: 'Vitamin D',
+      dosage: '1 tablet',
+      scheduledHour: 14,
+      scheduledMinute: 0,
+      todayStatus: MedicationStatus.confirmed,
+      addedDay: 20261201,
+    );
+    expect(missedDoseConfirmationsForRange(med, 20261210, 20261210), isEmpty);
+    expect(missedDoseConfirmationsForRange(med, 20261210, 20261209), isEmpty);
+
+    // 200-day jump: capped to the 90 days immediately before todayKey.
+    final startKey = 20261210;
+    final endKey = medicationDayKey(DateTime(2026, 12, 10), daysAhead: 200);
+    final entries = missedDoseConfirmationsForRange(med, startKey, endKey);
+    expect(entries, hasLength(maxMissedDoseBackfillDays));
+    expect(
+      entries.first.id,
+      'conf_med_test_${medicationDayKey(DateTime(2026, 12, 10), daysAhead: 110)}',
+    );
+    expect(
+      entries.last.id,
+      'conf_med_test_${medicationDayKey(DateTime(2026, 12, 10), daysAhead: 199)}',
+    );
+  });
 
   test('upgrading a version 1 database keeps its data', () async {
     final path = '${folder.path}/old.db';

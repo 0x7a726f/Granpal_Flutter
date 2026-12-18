@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Monochrome white outline of the GranPal logo (house and two embracing people)
+     for the Android status bar and notification shade (24 dp, transparent background). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Chimney sitting flush on the upper-right roof slope -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M16.3,5.0 L16.3,3.9 Q16.3,3.3 16.9,3.3 L18.3,3.3 Q18.9,3.3 18.9,3.9 L18.9,7.1"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.5" />
+    <!-- Rounded house silhouette matching the GranPal logo -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12.0,2.4 Q13.0,2.4 13.9,3.1 L20.1,8.1 Q21.4,9.2 21.4,11.0 L21.4,13.6 Q21.4,21.2 12.0,21.4 Q2.6,21.2 2.6,13.6 L2.6,11.0 Q2.6,9.2 3.9,8.1 L10.1,3.1 Q11.0,2.4 12.0,2.4 Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.65" />
+    <!-- Elder figure (left): head + hair bun + embracing arm -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M7.5,9.1 a2.15,2.15 0 1,0 4.3,0 a2.15,2.15 0 1,0 -4.3,0 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M5.95,9.15 a1.1,1.1 0 1,0 2.2,0 a1.1,1.1 0 1,0 -2.2,0 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M5.7,16.5 C5.4,12.7 8.0,11.7 10.6,13.0 C11.6,13.5 12.4,13.9 13.1,13.9"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.0" />
+    <!-- Caregiver figure (right): head + embracing arm -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M13.1,10.9 a1.9,1.9 0 1,0 3.8,0 a1.9,1.9 0 1,0 -3.8,0 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M18.3,16.7 C18.5,13.9 16.4,13.6 14.3,15.3 C12.8,16.4 11.0,16.9 9.1,16.5"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.0" />
+</vector>
