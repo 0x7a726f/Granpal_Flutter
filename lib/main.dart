@@ -13,6 +13,7 @@ import 'screens/elder/elder_home_screen.dart';
 import 'screens/elder/fall_check_screen.dart';
 import 'screens/elder/medication_reminder_screen.dart';
 import 'screens/elder/sos_sent_screen.dart';
+import 'screens/elder/voice_assistant_screen.dart';
 import 'screens/shared/demo_controls.dart';
 import 'screens/shared/contact_actions.dart';
 import 'screens/shared/role_selection_screen.dart';
@@ -20,6 +21,7 @@ import 'services/background_fall_service.dart';
 import 'services/elder_location_service.dart';
 import 'services/fall_detector.dart';
 import 'services/granpal_notifications.dart';
+import 'services/route_observer.dart';
 import 'services/sos_delivery_simulator.dart';
 import 'theme/theme.dart';
 import 'widgets/organisms/caregiver_bottom_navigation.dart';
@@ -1141,6 +1143,7 @@ class _GranPalAppState extends State<GranPalApp> {
 
   Future<void> _openSafetyFlow({
     bool checkForFall = false,
+    bool viaVoice = false,
     int? initialSecondsRemaining,
     bool playInitialAlerts = true,
     String? backgroundFallId,
@@ -1222,10 +1225,13 @@ class _GranPalAppState extends State<GranPalApp> {
     }
 
     if (_sosScreenOpen || _fallCheckOpen) return;
-    await _openSosScreen(null);
+    await _openSosScreen(null, viaVoice: viaVoice);
   }
 
-  Future<void> _openSosScreen(AlertEvent? alert) async {
+  Future<void> _openSosScreen(
+    AlertEvent? alert, {
+    bool viaVoice = false,
+  }) async {
     final navigator = _navigatorKey.currentState;
     if (navigator == null ||
         _sosScreenOpen ||
@@ -1238,7 +1244,7 @@ class _GranPalAppState extends State<GranPalApp> {
       final currentAlert =
           alert ??
           _repository.activeEmergencyAlert ??
-          await _repository.triggerSos();
+          await _repository.triggerSos(viaVoice: viaVoice);
       if (!mounted) return;
       // Receipts keep advancing after E5 is closed with Android Back.
       _deliveries.start(currentAlert.id);
@@ -1321,6 +1327,23 @@ class _GranPalAppState extends State<GranPalApp> {
     }
   }
 
+  Future<void> _openVoiceAssistant(BuildContext context) async {
+    if (ModalRoute.isCurrentOf(context) != true ||
+        _repository.selectedRole != AppRole.elder) {
+      return;
+    }
+    final outcome = await Navigator.of(context).push<VoiceAssistantOutcome>(
+      MaterialPageRoute(
+        builder: (_) => VoiceAssistantScreen(
+          repository: _repository,
+          onCallFamily: _callFamily,
+        ),
+      ),
+    );
+    if (!mounted || outcome != VoiceAssistantOutcome.sendSos) return;
+    await _openSafetyFlow(viaVoice: true);
+  }
+
   Future<void> _callFamily(BuildContext context, Caregiver caregiver) async {
     final number = caregiver.phoneNumber;
     if (number != null) {
@@ -1332,6 +1355,7 @@ class _GranPalAppState extends State<GranPalApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: _navigatorKey,
+      navigatorObservers: [granPalRouteObserver],
       title: 'GranPal',
       debugShowCheckedModeBanner: false,
       theme: GranPalTheme.light(),
@@ -1367,6 +1391,7 @@ class _GranPalAppState extends State<GranPalApp> {
                     _openMedicationReminder(context, medication),
                 onCallFamily: (caregiver) => _callFamily(context, caregiver),
                 onStartSos: () => _openSafetyFlow(),
+                onOpenVoiceAssistant: () => _openVoiceAssistant(context),
               ),
             },
           );

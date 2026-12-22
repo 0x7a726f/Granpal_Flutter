@@ -6,6 +6,7 @@ import 'package:granpal/services/background_fall_service.dart';
 import 'package:granpal/services/elder_location_service.dart';
 import 'package:granpal/services/fall_detector.dart';
 import 'package:granpal/services/granpal_notifications.dart';
+import 'package:granpal/services/speech_recognition.dart';
 import 'package:granpal/services/text_to_speech.dart';
 import 'package:granpal/services/vibration.dart';
 
@@ -18,6 +19,8 @@ import 'package:granpal/services/vibration.dart';
 /// tests that need a feature install their own fake and restore these after.
 void useAndroidStandIns() {
   TextToSpeech.engine = UnavailableSpeechEngine();
+  SpeechRecognition.engine = UnavailableSpeechRecognitionEngine();
+  SpeechRecognition.resetForTest();
   GranPalVibration.engine = UnavailableVibrationEngine();
   ElderLocationService.engine = UnavailableLocationEngine();
   FallDetectionService.engine = UnavailableAccelerometerEngine();
@@ -35,6 +38,24 @@ class UnavailableSpeechEngine implements SpeechEngine {
 
   @override
   Future<void> stop() async {}
+}
+
+class UnavailableSpeechRecognitionEngine implements SpeechRecognitionEngine {
+  @override
+  Future<bool> startListening({
+    required SpeechTranscriptCallback onResult,
+    void Function()? onNoMatch,
+    void Function(String error)? onError,
+    void Function()? onDone,
+    Duration listenFor = const Duration(seconds: 12),
+    Duration pauseFor = const Duration(seconds: 3),
+  }) async => false;
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<void> cancel() async {}
 }
 
 class UnavailableVibrationEngine implements VibrationEngine {

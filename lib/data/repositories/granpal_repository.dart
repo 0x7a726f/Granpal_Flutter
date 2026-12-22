@@ -618,10 +618,12 @@ class GranPalRepository extends ChangeNotifier {
   /// Elder triggers SOS (E1 2s hold, E2 "I need help", or E3 "Send SOS").
   /// If an emergency is already open, returns it instead of adding another.
   /// Passing [alertId] makes cross-isolate fall escalation idempotent.
+  /// Passing [viaVoice] gives voice-assistant SOS its own C5 explanation.
   Future<AlertEvent> triggerSos({
     AlertType type = AlertType.sosSent,
     DeliveryStatus initialStatus = DeliveryStatus.sending,
     String? alertId,
+    bool viaVoice = false,
   }) async {
     // One emergency at a time: a fall or a second SOS while an alert is
     // still open returns that alert, so cancelling it clears everything.
@@ -653,13 +655,19 @@ class GranPalRepository extends ChangeNotifier {
       subtitle: switch (type) {
         AlertType.possibleFallNoResponse => 'No answer to the safety check',
         AlertType.helpRequested => '${elder.name} asked for help',
-        _ => 'Emergency SOS sent by ${elder.name}',
+        _ =>
+          viaVoice
+              ? 'Emergency SOS sent by voice'
+              : 'Emergency SOS sent by ${elder.name}',
       },
-      // Fixed explanations of the Figma Alert Banner variants (93:550).
+      // Fixed explanations of the Figma Alert Banner variants (93:550), plus
+      // a distinct explanation for voice-triggered SOS (Stage 9/11).
       detailText: isFallNoResponse
           ? 'No answer to the safety check within 20 seconds.'
           : isHelpRequested
           ? 'Answered “I need help” after a possible fall.'
+          : viaVoice
+          ? 'Asked for help through the voice assistant.'
           : 'Held the SOS button for 2 seconds.',
       timestamp: now,
       location: _sharedLocation(elder),

@@ -3,6 +3,8 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Distinct vibration patterns for fall checks, reminders, and SOS hold. -->
     <uses-permission android:name="android.permission.VIBRATE"/>
+    <!-- Microphone input for the E3 voice assistant and E2/E4 listening bars. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- Elder GPS location updates shared with caregivers on C1, C2, and C5. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
@@ -95,6 +97,10 @@
         <!-- Required on Android 11+ (API 30+) to bind to the system text-to-speech engine. -->
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE"/>
+        </intent>
+        <!-- Required on Android 11+ (API 30+) to bind to the system speech recognizer. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService"/>
         </intent>
     </queries>
 </manifest>
