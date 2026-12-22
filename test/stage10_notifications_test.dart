@@ -1,5 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter_local_notifications/flutter_local_notifications.dart'
+    show
+        AndroidNotificationAction,
+        DidReceiveBackgroundNotificationResponseCallback;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:granpal/data/data.dart';
 import 'package:granpal/main.dart';
@@ -60,7 +64,7 @@ class _FakeNotificationEngine implements NotificationEngine {
   final Map<int, _ScheduledCall> activeScheduled = {};
   final List<int> cancelledIds = [];
   final List<String> events = [];
-  void Function(String payload)? _onTap;
+  NotificationTapCallback? _onTap;
   NotificationEngine? _previous;
 
   void install() {
@@ -75,18 +79,23 @@ class _FakeNotificationEngine implements NotificationEngine {
     GranPalNotifications.resetForTest();
   }
 
-  void tapPayload(String payload) {
-    _onTap?.call(payload);
+  void tapPayload(String payload, {String? actionId}) {
+    _onTap?.call(payload, actionId);
   }
 
   @override
-  Future<String?> initialize({
-    required void Function(String payload) onTap,
+  Future<({String payload, String? actionId})?> initialize({
+    required NotificationTapCallback onTap,
+    DidReceiveBackgroundNotificationResponseCallback? onBackgroundResponse,
   }) async {
     initializeCount++;
     _onTap = onTap;
-    return launchPayload;
+    final payload = launchPayload;
+    return payload == null ? null : (payload: payload, actionId: null);
   }
+
+  @override
+  Future<bool> areNotificationsEnabled() async => true;
 
   @override
   Future<bool> requestPermission() async {
@@ -96,12 +105,22 @@ class _FakeNotificationEngine implements NotificationEngine {
   }
 
   @override
+  Future<bool> canUseFullScreenIntent() async => true;
+
+  @override
+  Future<bool> requestFullScreenIntentPermission() async => true;
+
+  @override
   Future<void> show({
     required int id,
     required NotificationChannelKind channel,
     required String title,
     required String body,
     required String payload,
+    bool fullScreenIntent = false,
+    bool onlyAlertOnce = false,
+    bool ongoing = false,
+    List<AndroidNotificationAction> actions = const [],
   }) async {
     shown.add(
       _ShownNotification(

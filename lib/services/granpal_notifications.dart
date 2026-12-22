@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_10y.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
@@ -13,6 +14,9 @@ enum NotificationChannelKind {
   /// Grandpa's scheduled medication reminders and 15-minute snoozes.
   medication,
 
+  /// Full-screen background fall safety check with "I'm OK" / "I need help".
+  fallCheck,
+
   /// Urgent caregiver alerts for active falls or SOS emergencies.
   emergency,
 
@@ -20,10 +24,19 @@ enum NotificationChannelKind {
   caregiverAlert,
 }
 
-/// Destination opened when the user taps a GranPal notification.
+/// Destination opened when the user taps a GranPal notification or action.
 enum NotificationTapAction {
   /// Opens E4 for the scheduled or snoozed medication.
   elderMedicationReminder,
+
+  /// Opens E2 (or E5 if the 20 s countdown already escalated) for a background fall.
+  elderFallCheck,
+
+  /// Grandpa tapped "I’m OK" directly on the background fall banner.
+  elderFallCheckOk,
+
+  /// Grandpa tapped "I need help" directly on the background fall banner.
+  elderFallCheckHelp,
 
   /// Opens C5 for the emergency alert (and marks Maria Seen on E5).
   caregiverEmergency,
@@ -35,14 +48,40 @@ enum NotificationTapAction {
   caregiverSuggestion,
 }
 
-/// Parsed payload carried by a GranPal notification tap.
+/// Action button IDs on the background fall safety-check notification banner.
+const String granpalFallCheckActionOk = 'fall_ok';
+const String granpalFallCheckActionHelp = 'fall_help';
+
+/// Parsed payload carried by a GranPal notification tap or action button.
 class NotificationTapTarget {
-  const NotificationTapTarget._({required this.action, this.targetId});
+  const NotificationTapTarget._({
+    required this.action,
+    this.targetId,
+    this.deadlineEpochMs,
+  });
 
   const NotificationTapTarget.elderMedicationReminder(String medicationId)
     : this._(
         action: NotificationTapAction.elderMedicationReminder,
         targetId: medicationId,
+      );
+
+  const NotificationTapTarget.elderFallCheck(
+    String fallId, {
+    int? deadlineEpochMs,
+  }) : this._(
+         action: NotificationTapAction.elderFallCheck,
+         targetId: fallId,
+         deadlineEpochMs: deadlineEpochMs,
+       );
+
+  const NotificationTapTarget.elderFallCheckOk(String fallId)
+    : this._(action: NotificationTapAction.elderFallCheckOk, targetId: fallId);
+
+  const NotificationTapTarget.elderFallCheckHelp(String fallId)
+    : this._(
+        action: NotificationTapAction.elderFallCheckHelp,
+        targetId: fallId,
       );
 
   const NotificationTapTarget.caregiverEmergency(String alertId)
@@ -62,13 +101,44 @@ class NotificationTapTarget {
 
   final NotificationTapAction action;
   final String? targetId;
+  final int? deadlineEpochMs;
 
   String encode() => switch (action) {
     NotificationTapAction.elderMedicationReminder => 'med:$targetId',
+    NotificationTapAction.elderFallCheck =>
+      deadlineEpochMs == null
+          ? 'fall_check:$targetId'
+          : 'fall_check:$targetId:$deadlineEpochMs',
+    NotificationTapAction.elderFallCheckOk => 'fall_ok:$targetId',
+    NotificationTapAction.elderFallCheckHelp => 'fall_help:$targetId',
     NotificationTapAction.caregiverEmergency => 'emergency:$targetId',
     NotificationTapAction.caregiverAlerts => 'alerts',
     NotificationTapAction.caregiverSuggestion => 'suggestion:$targetId',
   };
+
+  /// Parses a notification response combining optional Android [actionId]
+  /// (from a banner action button) and [payload].
+  static NotificationTapTarget? fromResponse({
+    String? payload,
+    String? actionId,
+  }) {
+    final base = tryParse(payload);
+    final trimmedAction = actionId?.trim();
+    if (trimmedAction != null &&
+        trimmedAction.isNotEmpty &&
+        base?.action == NotificationTapAction.elderFallCheck) {
+      final fallId = base?.targetId;
+      if (fallId != null && fallId.isNotEmpty) {
+        if (trimmedAction == granpalFallCheckActionOk) {
+          return NotificationTapTarget.elderFallCheckOk(fallId);
+        }
+        if (trimmedAction == granpalFallCheckActionHelp) {
+          return NotificationTapTarget.elderFallCheckHelp(fallId);
+        }
+      }
+    }
+    return base;
+  }
 
   static NotificationTapTarget? tryParse(String? payload) {
     if (payload == null) return null;
@@ -80,13 +150,27 @@ class NotificationTapTarget {
     final colon = trimmed.indexOf(':');
     if (colon <= 0 || colon == trimmed.length - 1) return null;
     final prefix = trimmed.substring(0, colon);
-    final id = trimmed.substring(colon + 1);
+    final rest = trimmed.substring(colon + 1);
     return switch (prefix) {
-      'med' => NotificationTapTarget.elderMedicationReminder(id),
-      'emergency' => NotificationTapTarget.caregiverEmergency(id),
-      'suggestion' => NotificationTapTarget.caregiverSuggestion(id),
+      'med' => NotificationTapTarget.elderMedicationReminder(rest),
+      'fall_check' => _parseFallCheck(rest),
+      'fall_ok' => NotificationTapTarget.elderFallCheckOk(rest),
+      'fall_help' => NotificationTapTarget.elderFallCheckHelp(rest),
+      'emergency' => NotificationTapTarget.caregiverEmergency(rest),
+      'suggestion' => NotificationTapTarget.caregiverSuggestion(rest),
       _ => null,
     };
+  }
+
+  static NotificationTapTarget? _parseFallCheck(String rest) {
+    final sep = rest.indexOf(':');
+    if (sep < 0) {
+      return rest.isEmpty ? null : NotificationTapTarget.elderFallCheck(rest);
+    }
+    final id = rest.substring(0, sep);
+    final deadline = int.tryParse(rest.substring(sep + 1));
+    if (id.isEmpty) return null;
+    return NotificationTapTarget.elderFallCheck(id, deadlineEpochMs: deadline);
   }
 
   @override
@@ -94,13 +178,15 @@ class NotificationTapTarget {
       identical(this, other) ||
       other is NotificationTapTarget &&
           action == other.action &&
-          targetId == other.targetId;
+          targetId == other.targetId &&
+          deadlineEpochMs == other.deadlineEpochMs;
 
   @override
-  int get hashCode => Object.hash(action, targetId);
+  int get hashCode => Object.hash(action, targetId, deadlineEpochMs);
 
   @override
-  String toString() => 'NotificationTapTarget($action, $targetId)';
+  String toString() =>
+      'NotificationTapTarget($action, $targetId, $deadlineEpochMs)';
 }
 
 /// One planned future medication notification (regular dose time or snooze).
@@ -147,17 +233,36 @@ class PlannedMedicationReminder {
   );
 }
 
+/// Callback receiving a notification tap payload and optional Android action ID.
+typedef NotificationTapCallback = void Function(
+  String payload,
+  String? actionId,
+);
+
 /// The platform engine behind [GranPalNotifications]. Tests replace it with a
 /// fake so `flutter test` never touches Android.
 abstract class NotificationEngine {
   /// Initializes the notification plugin and registers [onTap] for foreground
-  /// and background taps. Returns the payload that cold-launched the app, if
-  /// any.
-  Future<String?> initialize({required void Function(String payload) onTap});
+  /// and background taps. Returns the payload (and optional action ID) that
+  /// cold-launched the app, if any.
+  Future<({String payload, String? actionId})?> initialize({
+    required NotificationTapCallback onTap,
+    DidReceiveBackgroundNotificationResponseCallback? onBackgroundResponse,
+  });
+
+  /// Returns `true` when Android currently allows GranPal to post notifications.
+  Future<bool> areNotificationsEnabled();
 
   /// Requests Android 13+ notification permission. Returns `true` when granted
   /// or no prompt is needed, and `false` when unavailable or refused.
   Future<bool> requestPermission();
+
+  /// Returns `true` when Android 14+ allows full-screen safety alerts (always
+  /// `true` on older Android versions and when unavailable).
+  Future<bool> canUseFullScreenIntent();
+
+  /// Opens Android 14+ Settings for full-screen notifications if not yet allowed.
+  Future<bool> requestFullScreenIntentPermission();
 
   /// Shows an immediate notification.
   Future<void> show({
@@ -166,6 +271,10 @@ abstract class NotificationEngine {
     required String title,
     required String body,
     required String payload,
+    bool fullScreenIntent = false,
+    bool onlyAlertOnce = false,
+    bool ongoing = false,
+    List<AndroidNotificationAction> actions = const [],
   });
 
   /// Schedules a future notification at local time [scheduledAt].
@@ -192,12 +301,15 @@ abstract class NotificationEngine {
 /// `plan.md`.
 class LocalNotificationsEngine implements NotificationEngine {
   static const _smallIcon = 'ic_stat_granpal';
+  static const MethodChannel _permissionsChannel = MethodChannel(
+    'granpal/permissions',
+  );
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
   bool _initialized = false;
   bool _timeZonesReady = false;
-  void Function(String payload)? _onTap;
+  NotificationTapCallback? _onTap;
 
   void _ensureTimeZones() {
     if (_timeZonesReady) return;
@@ -206,8 +318,9 @@ class LocalNotificationsEngine implements NotificationEngine {
   }
 
   @override
-  Future<String?> initialize({
-    required void Function(String payload) onTap,
+  Future<({String payload, String? actionId})?> initialize({
+    required NotificationTapCallback onTap,
+    DidReceiveBackgroundNotificationResponseCallback? onBackgroundResponse,
   }) async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
     _onTap = onTap;
@@ -221,21 +334,33 @@ class LocalNotificationsEngine implements NotificationEngine {
         onDidReceiveNotificationResponse: (response) {
           final payload = response.payload;
           if (payload != null && payload.isNotEmpty) {
-            _onTap?.call(payload);
+            _onTap?.call(payload, response.actionId);
           }
         },
+        onDidReceiveBackgroundNotificationResponse: onBackgroundResponse,
       );
       _initialized = true;
     }
 
     final launchDetails = await _plugin.getNotificationAppLaunchDetails();
     if (launchDetails?.didNotificationLaunchApp == true) {
-      final payload = launchDetails?.notificationResponse?.payload;
+      final response = launchDetails?.notificationResponse;
+      final payload = response?.payload;
       if (payload != null && payload.isNotEmpty) {
-        return payload;
+        return (payload: payload, actionId: response?.actionId);
       }
     }
     return null;
+  }
+
+  @override
+  Future<bool> areNotificationsEnabled() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return true;
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    return await android?.areNotificationsEnabled() ?? true;
   }
 
   @override
@@ -249,19 +374,54 @@ class LocalNotificationsEngine implements NotificationEngine {
   }
 
   @override
+  Future<bool> canUseFullScreenIntent() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return true;
+    try {
+      return await _permissionsChannel.invokeMethod<bool>(
+            'canUseFullScreenIntent',
+          ) ??
+          true;
+    } on MissingPluginException {
+      return true;
+    } on PlatformException {
+      return true;
+    }
+  }
+
+  @override
+  Future<bool> requestFullScreenIntentPermission() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    return await android?.requestFullScreenIntentPermission() ?? false;
+  }
+
+  @override
   Future<void> show({
     required int id,
     required NotificationChannelKind channel,
     required String title,
     required String body,
     required String payload,
+    bool fullScreenIntent = false,
+    bool onlyAlertOnce = false,
+    bool ongoing = false,
+    List<AndroidNotificationAction> actions = const [],
   }) async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     await _plugin.show(
       id: id,
       title: title,
       body: body,
-      notificationDetails: _detailsFor(channel),
+      notificationDetails: _detailsFor(
+        channel,
+        fullScreenIntent: fullScreenIntent,
+        onlyAlertOnce: onlyAlertOnce,
+        ongoing: ongoing,
+        actions: actions,
+      ),
       payload: payload,
     );
   }
@@ -319,7 +479,13 @@ class LocalNotificationsEngine implements NotificationEngine {
     await _plugin.cancelAll();
   }
 
-  static NotificationDetails _detailsFor(NotificationChannelKind channel) {
+  static NotificationDetails _detailsFor(
+    NotificationChannelKind channel, {
+    bool fullScreenIntent = false,
+    bool onlyAlertOnce = false,
+    bool ongoing = false,
+    List<AndroidNotificationAction> actions = const [],
+  }) {
     final android = switch (channel) {
       NotificationChannelKind.medication => const AndroidNotificationDetails(
         'granpal_medications',
@@ -329,6 +495,22 @@ class LocalNotificationsEngine implements NotificationEngine {
         priority: Priority.high,
         icon: _smallIcon,
         color: GranPalColors.actionPrimary,
+      ),
+      NotificationChannelKind.fallCheck => AndroidNotificationDetails(
+        'granpal_fall_check',
+        'Fall safety check',
+        channelDescription: 'Full-screen safety check when a possible fall is detected outside the app.',
+        importance: Importance.max,
+        priority: Priority.max,
+        category: AndroidNotificationCategory.alarm,
+        visibility: NotificationVisibility.public,
+        fullScreenIntent: fullScreenIntent,
+        onlyAlertOnce: onlyAlertOnce,
+        ongoing: ongoing,
+        autoCancel: false,
+        icon: _smallIcon,
+        color: GranPalColors.statusDanger,
+        actions: actions,
       ),
       NotificationChannelKind.emergency => const AndroidNotificationDetails(
         'granpal_emergency',
@@ -388,22 +570,42 @@ abstract final class GranPalNotifications {
     return current;
   }
 
-  /// Initializes the notification plugin, registers [onTap], and delivers any
-  /// tap payload that cold-launched the app.
+  /// Fixed notification ID for the active full-screen background fall check.
+  static const int fallCheckNotificationId = 700001;
+
+  /// Initializes the notification plugin, registers [onTap] and optional
+  /// [onBackgroundResponse], and delivers any tap payload that cold-launched
+  /// the app.
   static Future<bool> initialize({
     required void Function(NotificationTapTarget target) onTap,
+    DidReceiveBackgroundNotificationResponseCallback? onBackgroundResponse,
   }) async {
-    void dispatch(String payload) {
-      final target = NotificationTapTarget.tryParse(payload);
+    void dispatch(String payload, String? actionId) {
+      final target = NotificationTapTarget.fromResponse(
+        payload: payload,
+        actionId: actionId,
+      );
       if (target != null) onTap(target);
     }
 
     try {
-      final launchPayload = await engine.initialize(onTap: dispatch);
-      if (launchPayload != null) dispatch(launchPayload);
+      final launch = await engine.initialize(
+        onTap: dispatch,
+        onBackgroundResponse: onBackgroundResponse,
+      );
+      if (launch != null) dispatch(launch.payload, launch.actionId);
       return true;
     } on Exception {
       return false;
+    }
+  }
+
+  /// Returns whether Android currently allows GranPal notifications.
+  static Future<bool> areNotificationsEnabled() async {
+    try {
+      return await engine.areNotificationsEnabled();
+    } on Exception {
+      return true;
     }
   }
 
@@ -413,6 +615,84 @@ abstract final class GranPalNotifications {
       return await engine.requestPermission();
     } on Exception {
       return false;
+    }
+  }
+
+  /// Returns whether Android 14+ allows full-screen safety alerts.
+  static Future<bool> canUseFullScreenIntent() async {
+    try {
+      return await engine.canUseFullScreenIntent();
+    } on Exception {
+      return true;
+    }
+  }
+
+  /// Opens Android 14+ full-screen notification Settings when not yet granted.
+  static Future<bool> requestFullScreenIntentPermission() async {
+    try {
+      return await engine.requestFullScreenIntentPermission();
+    } on Exception {
+      return false;
+    }
+  }
+
+  /// Shows or updates the full-screen background fall check notification with
+  /// **I need help** and **I’m OK** banner action buttons (for unlocked phones
+  /// where Android shows a heads-up banner instead of a full-screen Activity).
+  static Future<void> showFallCheckAlert({
+    required String fallId,
+    required int deadlineEpochMs,
+    required int secondsLeft,
+    required String? alertRecipients,
+    bool initialAlert = true,
+  }) async {
+    final who = alertRecipients == null
+        ? 'If you do not answer, GranPal will save an alert.'
+        : 'Alerting $alertRecipients if you do not answer.';
+    final timeLabel = secondsLeft == 1
+        ? '1 second left'
+        : '$secondsLeft seconds left';
+    final body = '$timeLabel · $who';
+    try {
+      await engine.show(
+        id: fallCheckNotificationId,
+        channel: NotificationChannelKind.fallCheck,
+        title: 'Possible fall detected — Are you okay?',
+        body: body,
+        payload: NotificationTapTarget.elderFallCheck(
+          fallId,
+          deadlineEpochMs: deadlineEpochMs,
+        ).encode(),
+        fullScreenIntent: initialAlert,
+        onlyAlertOnce: !initialAlert,
+        ongoing: true,
+        actions: const [
+          AndroidNotificationAction(
+            granpalFallCheckActionHelp,
+            'I need help',
+            titleColor: GranPalColors.statusDanger,
+            showsUserInterface: true,
+            cancelNotification: true,
+          ),
+          AndroidNotificationAction(
+            granpalFallCheckActionOk,
+            'I’m OK',
+            showsUserInterface: false,
+            cancelNotification: true,
+          ),
+        ],
+      );
+    } on Exception {
+      // Best-effort when notifications are unavailable.
+    }
+  }
+
+  /// Dismisses the active background fall safety-check notification.
+  static Future<void> cancelFallCheckAlert() async {
+    try {
+      await engine.cancel(fallCheckNotificationId);
+    } on Exception {
+      // Safe no-op when notifications are unavailable.
     }
   }
 

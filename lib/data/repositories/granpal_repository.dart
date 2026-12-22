@@ -234,6 +234,14 @@ class GranPalRepository extends ChangeNotifier {
     _initialMissedDoseAlerts = missed.alerts;
   }
 
+  /// Reloads all cached tables from the underlying database (used when the
+  /// background fall-detection isolate writes a GPS fix or emergency alert to
+  /// SQLite while the app was paused).
+  Future<void> reload() async {
+    if (!_isLoaded) return;
+    await _reload();
+  }
+
   /// Refreshes today's dose state when returning to the app after midnight.
   Future<void> refreshForNewDay() async {
     final loadedDay = _loadedMedicationDay;
@@ -609,9 +617,11 @@ class GranPalRepository extends ChangeNotifier {
 
   /// Elder triggers SOS (E1 2s hold, E2 "I need help", or E3 "Send SOS").
   /// If an emergency is already open, returns it instead of adding another.
+  /// Passing [alertId] makes cross-isolate fall escalation idempotent.
   Future<AlertEvent> triggerSos({
     AlertType type = AlertType.sosSent,
     DeliveryStatus initialStatus = DeliveryStatus.sending,
+    String? alertId,
   }) async {
     // One emergency at a time: a fall or a second SOS while an alert is
     // still open returns that alert, so cancelling it clears everything.
@@ -635,7 +645,7 @@ class GranPalRepository extends ChangeNotifier {
     final isFallNoResponse = type == AlertType.possibleFallNoResponse;
     final isHelpRequested = type == AlertType.helpRequested;
     final alert = AlertEvent(
-      id: _nextId('alert'),
+      id: alertId ?? _nextId('alert'),
       elderId: elder.id,
       type: type,
       tone: AlertTone.danger,
@@ -733,10 +743,11 @@ class GranPalRepository extends ChangeNotifier {
   }
 
   /// Elder answers 'I’m OK' on E2 fall safety check.
-  Future<AlertEvent> recordFallCheckOk() async {
+  /// Passing [alertId] makes cross-isolate banner resolution idempotent.
+  Future<AlertEvent> recordFallCheckOk({String? alertId}) async {
     final elder = activeElder;
     final alert = AlertEvent(
-      id: _nextId('alert'),
+      id: alertId ?? _nextId('alert'),
       elderId: elder.id,
       type: AlertType.possibleFallOk,
       tone: AlertTone.success,

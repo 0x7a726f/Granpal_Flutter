@@ -16,6 +16,7 @@ import 'screens/elder/sos_sent_screen.dart';
 import 'screens/shared/demo_controls.dart';
 import 'screens/shared/contact_actions.dart';
 import 'screens/shared/role_selection_screen.dart';
+import 'services/background_fall_service.dart';
 import 'services/elder_location_service.dart';
 import 'services/fall_detector.dart';
 import 'services/granpal_notifications.dart';
@@ -26,6 +27,7 @@ import 'widgets/organisms/granpal_action_dialog.dart';
 
 void main() {
   registerFontLicenses();
+  BackgroundFallService.initCommunicationPort();
   final database = !kIsWeb && defaultTargetPlatform == TargetPlatform.android
       ? SqfliteGranPalDatabase()
       : null;
@@ -69,6 +71,11 @@ class _GranPalAppState extends State<GranPalApp> {
   bool _fallDetectionActive = false;
   bool _fallDetectionAttempted = false;
   int _fallDetectionStartSeq = 0;
+  bool _backgroundFallActive = false;
+  bool _backgroundFallAttempted = false;
+  bool _backgroundFallStopSynced = false;
+  int _backgroundFallStartSeq = 0;
+  bool _backgroundPermissionsRequested = false;
   bool _notificationPermissionRequested = false;
   bool _notificationsSnapshotReady = false;
   bool _startupReady = false;
@@ -105,7 +112,12 @@ class _GranPalAppState extends State<GranPalApp> {
   }
 
   Future<void> _initializeApp() async {
-    await GranPalNotifications.initialize(onTap: _onNotificationTap);
+    BackgroundFallService.initialize(onEvent: _onBackgroundFallEvent);
+    unawaited(BackgroundFallService.setUiResumed(true));
+    await GranPalNotifications.initialize(
+      onTap: _onNotificationTap,
+      onBackgroundResponse: granpalBackgroundNotificationResponse,
+    );
     await _repository.initialize();
     if (!mounted) return;
     _snapshotNotificationState(includeInitialMissedAlerts: true);
@@ -115,9 +127,12 @@ class _GranPalAppState extends State<GranPalApp> {
     _resumeOpenSosDelivery();
     _startupReady = true;
     // Let FutureBuilder swap the loading indicator for the home screen before
-    // routing any cold-launch notification tap.
+    // routing any cold-launch notification tap or background fall handoff.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _drainPendingNotificationTap();
+      if (_pendingNotificationTap == null && !_handlingNotificationTap) {
+        unawaited(_syncPendingBackgroundFallState());
+      }
     });
     WidgetsBinding.instance.scheduleFrame();
   }
@@ -138,6 +153,8 @@ class _GranPalAppState extends State<GranPalApp> {
     _repository.removeListener(_syncLocationTracking);
     _repository.removeListener(_syncFallDetection);
     _repository.removeListener(_syncNotifications);
+    unawaited(BackgroundFallService.setUiResumed(false));
+    BackgroundFallService.dispose();
     unawaited(_stopLocationTracking());
     unawaited(_stopFallDetection());
     _deliveries.dispose();
@@ -178,6 +195,7 @@ class _GranPalAppState extends State<GranPalApp> {
     _appPaused = true;
     _clockTimer?.cancel();
     _clockTimer = null;
+    unawaited(BackgroundFallService.setUiResumed(false));
     unawaited(_stopLocationTracking());
     unawaited(_stopFallDetection());
   }
@@ -186,17 +204,70 @@ class _GranPalAppState extends State<GranPalApp> {
     _appPaused = false;
     _locationAttemptedRole = null;
     _fallDetectionAttempted = false;
+    _backgroundFallAttempted = false;
     _lastClockTick = _clock();
-    unawaited(_refreshForClock());
+    unawaited(BackgroundFallService.setUiResumed(true));
+    unawaited(_resumeFromBackground());
     _scheduleClockTick();
+  }
+
+  /// Syncs any background-notified emergency alert ID before reloading SQLite
+  /// so `_syncNotifications()` never fires a second duplicate alarm to Maria.
+  Future<void> _reloadRepositoryWithBackgroundSync({
+    String? notifiedEmergencyId,
+  }) async {
+    final bgNotifiedId =
+        notifiedEmergencyId ??
+        await BackgroundFallService.readNotifiedEmergencyAlertId();
+    if (bgNotifiedId != null && bgNotifiedId.isNotEmpty) {
+      _lastActiveEmergencyId = bgNotifiedId;
+    }
+    if (!mounted || !_repository.isLoaded) return;
+    await _repository.reload();
+  }
+
+  Future<void> _resumeFromBackground() async {
+    // Reload SQLite first in case the background fall service wrote a fresh
+    // GPS fix, a banner "I'm OK" record, or a timed-out SOS while paused.
+    if (_repository.isLoaded && BackgroundFallService.isSupported) {
+      await _reloadRepositoryWithBackgroundSync();
+    }
+    if (!mounted) return;
+    await _refreshForClock();
+    if (!mounted) return;
     _syncLocationTracking();
     _syncFallDetection();
+    if (_backgroundFallActive) {
+      unawaited(BackgroundFallService.refreshBackgroundLocation());
+    }
     _syncNotifications();
+    _resumeOpenSosDelivery();
+    if (_pendingNotificationTap == null && !_handlingNotificationTap) {
+      await _syncPendingBackgroundFallState();
+    }
   }
 
   void _syncFallDetection() {
     if (!mounted || !_repository.isLoaded) return;
-    if (_appPaused || _repository.selectedRole != AppRole.elder) {
+    if (_repository.selectedRole != AppRole.elder) {
+      _fallDetectionAttempted = false;
+      _backgroundFallAttempted = false;
+      unawaited(_stopFallDetection());
+      unawaited(_stopBackgroundFallService());
+      return;
+    }
+
+    if (BackgroundFallService.isSupported) {
+      _backgroundFallStopSynced = false;
+      _maybeRequestElderBackgroundPermissions();
+      if (!_backgroundFallActive && !_backgroundFallAttempted) {
+        _backgroundFallAttempted = true;
+        unawaited(_startBackgroundFallService());
+      }
+      return;
+    }
+
+    if (_appPaused) {
       _fallDetectionAttempted = false;
       unawaited(_stopFallDetection());
       return;
@@ -205,6 +276,226 @@ class _GranPalAppState extends State<GranPalApp> {
     if (_fallDetectionActive || _fallDetectionAttempted) return;
     _fallDetectionAttempted = true;
     unawaited(_startFallDetection());
+  }
+
+  Future<void> _startBackgroundFallService() async {
+    final seq = ++_backgroundFallStartSeq;
+    final started = await BackgroundFallService.start();
+    if (!mounted) return;
+    if (_repository.selectedRole != AppRole.elder) {
+      if (started) unawaited(BackgroundFallService.stop());
+      _backgroundFallActive = false;
+      return;
+    }
+    if (seq != _backgroundFallStartSeq) return;
+    _backgroundFallActive = started;
+    if (started) {
+      // Background service runs FallDetector; pause the duplicate in-app one.
+      unawaited(_stopFallDetection());
+    } else if (!_appPaused &&
+        !_fallDetectionActive &&
+        !_fallDetectionAttempted) {
+      // Fallback to in-app fall detection if Android prevented FGS start.
+      _fallDetectionAttempted = true;
+      unawaited(_startFallDetection());
+    }
+  }
+
+  Future<void> _stopBackgroundFallService({bool force = false}) async {
+    _backgroundFallStartSeq++;
+    final wasActive = _backgroundFallActive;
+    _backgroundFallActive = false;
+    if (!BackgroundFallService.isSupported) return;
+    if (!force && !wasActive && _backgroundFallStopSynced) return;
+    _backgroundFallStopSynced = true;
+    await BackgroundFallService.stop();
+  }
+
+  void _onBackgroundFallEvent(BackgroundFallEvent event) {
+    if (!mounted || !_repository.isLoaded) return;
+    switch (event.type) {
+      case BackgroundFallEventType.fallDetectedForeground:
+        _handleFallDetected();
+      case BackgroundFallEventType.fallSosSent:
+        unawaited(_handleBackgroundSosSent(event.alertId));
+      case BackgroundFallEventType.locationUpdated:
+        unawaited(_reloadRepositoryWithBackgroundSync());
+    }
+  }
+
+  Future<void> _handleBackgroundSosSent(String? alertId) async {
+    await _reloadRepositoryWithBackgroundSync(notifiedEmergencyId: alertId);
+    if (!mounted || _repository.selectedRole != AppRole.elder) return;
+    final pendingId = await BackgroundFallService.takePendingSosAlertId();
+    final targetId = alertId ?? pendingId;
+    final alert = targetId == null
+        ? _repository.activeEmergencyAlert
+        : _repository.alerts.where((a) => a.id == targetId).firstOrNull ??
+              _repository.activeEmergencyAlert;
+    if (alert != null && alert.isActive && !_sosScreenOpen) {
+      await _openSosScreen(alert);
+    }
+  }
+
+  Future<void> _syncPendingBackgroundFallState() async {
+    if (!mounted ||
+        !_startupReady ||
+        !_repository.isLoaded ||
+        _handlingNotificationTap ||
+        _pendingNotificationTap != null ||
+        _repository.selectedRole != AppRole.elder) {
+      return;
+    }
+    final activeFall = await BackgroundFallService.readActiveFallCheck();
+    if (!mounted ||
+        _handlingNotificationTap ||
+        _pendingNotificationTap != null) {
+      return;
+    }
+    if (activeFall != null) {
+      final remaining = activeFall.secondsRemainingAt(_clock());
+      if (remaining > 0 && !_fallCheckOpen && !_sosScreenOpen) {
+        await BackgroundFallService.handOffToUi(activeFall.fallId);
+        if (!mounted) return;
+        await _openSafetyFlow(
+          checkForFall: true,
+          initialSecondsRemaining: remaining,
+          playInitialAlerts: false,
+          backgroundFallId: activeFall.fallId,
+        );
+        return;
+      }
+    }
+
+    final pendingSosId = await BackgroundFallService.takePendingSosAlertId();
+    if (!mounted || pendingSosId == null) return;
+    final alert =
+        _repository.alerts.where((a) => a.id == pendingSosId).firstOrNull ??
+        _repository.activeEmergencyAlert;
+    if (alert != null && alert.isActive && !_sosScreenOpen) {
+      await _openSosScreen(alert);
+    }
+  }
+
+  void _maybeRequestElderBackgroundPermissions() {
+    if (_backgroundPermissionsRequested) return;
+    _backgroundPermissionsRequested = true;
+    _notificationPermissionRequested = true;
+    _enqueuePermission(_runElderBackgroundPermissionFlow);
+  }
+
+  bool get _canShowElderPermissionDialog =>
+      mounted &&
+      _repository.selectedRole == AppRole.elder &&
+      !_fallCheckOpen &&
+      !_sosScreenOpen &&
+      !_handlingNotificationTap;
+
+  Future<void> _runElderBackgroundPermissionFlow() async {
+    if (!_canShowElderPermissionDialog) return;
+
+    // 1. Background location ("Allow all the time") — only offered after
+    //    foreground "While using the app" was granted (Android 11+ requirement).
+    final locationAccess = await BackgroundFallService.checkLocationAccess();
+    if (!_canShowElderPermissionDialog) return;
+    if (locationAccess == BackgroundLocationAccess.whileInUse) {
+      final allow = await _showPermissionExplanation(
+        title: 'Allow location all the time?',
+        message:
+            'So GranPal can share your current place if a fall happens while '
+            'the screen is off or another app is open. Choose “Allow all the '
+            'time” on the next screen.',
+        confirmLabel: 'Open Settings',
+        elderSized: true,
+      );
+      if (allow && _canShowElderPermissionDialog) {
+        final updated = await BackgroundFallService.requestAlwaysLocation();
+        if (updated == BackgroundLocationAccess.always && mounted) {
+          unawaited(BackgroundFallService.refreshBackgroundLocation());
+        }
+      }
+    }
+
+    // 2. Notifications (Android 13+).
+    if (!_canShowElderPermissionDialog) return;
+    if (!await GranPalNotifications.areNotificationsEnabled()) {
+      if (!_canShowElderPermissionDialog) return;
+      final allow = await _showPermissionExplanation(
+        title: 'Allow GranPal notifications?',
+        message:
+            'GranPal uses notifications for medication reminders, fall safety '
+            'checks, and keeping fall detection active outside the app.',
+        confirmLabel: 'Continue',
+        elderSized: true,
+      );
+      if (allow && _canShowElderPermissionDialog) {
+        final granted = await GranPalNotifications.requestPermission();
+        if (granted && mounted && _repository.selectedRole == AppRole.elder) {
+          // Refresh the running foreground service notification so Android 13+
+          // displays "GranPal is watching for falls" immediately after grant.
+          unawaited(BackgroundFallService.start());
+        }
+      }
+    }
+
+    // 3. Full-screen alerts (Android 14+, in Settings).
+    if (!_canShowElderPermissionDialog) return;
+    if (!await GranPalNotifications.canUseFullScreenIntent()) {
+      if (!_canShowElderPermissionDialog) return;
+      final allow = await _showPermissionExplanation(
+        title: 'Allow full-screen safety alerts?',
+        message:
+            'So GranPal can open “Are you okay?” over the lock screen or '
+            'other apps if a fall is detected.',
+        confirmLabel: 'Open Settings',
+        elderSized: true,
+      );
+      if (allow && _canShowElderPermissionDialog) {
+        await GranPalNotifications.requestFullScreenIntentPermission();
+      }
+    }
+
+    // 4. Exclude from battery optimisation so detection stays alive with screen off.
+    if (!_canShowElderPermissionDialog) return;
+    if (!await BackgroundFallService.isIgnoringBatteryOptimizations()) {
+      if (!_canShowElderPermissionDialog) return;
+      final allow = await _showPermissionExplanation(
+        title: 'Keep fall detection running?',
+        message:
+            'Allow GranPal to run without battery limits so it can still '
+            'detect falls while the screen is off.',
+        confirmLabel: 'Allow',
+        elderSized: true,
+      );
+      if (allow && _canShowElderPermissionDialog) {
+        await BackgroundFallService.requestIgnoreBatteryOptimization();
+      }
+    }
+  }
+
+  Future<bool> _showPermissionExplanation({
+    required String title,
+    required String message,
+    required String confirmLabel,
+    required bool elderSized,
+  }) async {
+    final overlayContext = _navigatorKey.currentState?.overlay?.context;
+    if (!mounted || overlayContext == null || !overlayContext.mounted) {
+      return false;
+    }
+    final answer = await showDialog<bool>(
+      context: overlayContext,
+      builder: (_) => GranPalActionDialog<bool>(
+        title: title,
+        message: message,
+        elderSized: elderSized,
+        choices: [
+          (label: confirmLabel, value: true),
+          (label: 'Not now', value: false),
+        ],
+      ),
+    );
+    return answer == true;
   }
 
   Future<void> _startFallDetection() async {
@@ -382,6 +673,19 @@ class _GranPalAppState extends State<GranPalApp> {
     if (_notificationPermissionRequested) return;
     _notificationPermissionRequested = true;
     _enqueuePermission(() async {
+      if (BackgroundFallService.isSupported &&
+          !await GranPalNotifications.areNotificationsEnabled()) {
+        if (!mounted) return;
+        final allow = await _showPermissionExplanation(
+          title: 'Allow GranPal notifications?',
+          message:
+              'GranPal uses notifications to alert you about falls, SOS '
+              'emergencies, missed medications, and reminder suggestions.',
+          confirmLabel: 'Continue',
+          elderSized: false,
+        );
+        if (!allow || !mounted) return;
+      }
       await GranPalNotifications.requestPermission();
     });
   }
@@ -534,9 +838,118 @@ class _GranPalAppState extends State<GranPalApp> {
               current.todayStatus != MedicationStatus.confirmed) {
             unawaited(_pushMedicationReminder(current, isDue: true));
           }
+        case NotificationTapAction.elderFallCheck:
+          final fallId = target.targetId;
+          if (fallId == null) return;
+          if (BackgroundFallService.isSupported) {
+            await _reloadRepositoryWithBackgroundSync();
+          }
+          if (!mounted) return;
+          if (_repository.selectedRole != AppRole.elder) {
+            await _repository.selectRole(AppRole.elder);
+          }
+          if (!mounted) return;
+          // Always stop any running background countdown/alerts for this fallId.
+          await BackgroundFallService.handOffToUi(fallId);
+          if (!mounted) return;
+          final alreadyOpenSos = _repository.activeEmergencyAlert;
+          if (alreadyOpenSos != null) {
+            await BackgroundFallService.takePendingSosAlertId();
+            if (!mounted) return;
+            navigator.popUntil((route) => route.isFirst);
+            await _waitForNextFrame();
+            if (!mounted) return;
+            unawaited(_openSosScreen(alreadyOpenSos));
+            return;
+          }
+          final deadlineMs = target.deadlineEpochMs;
+          final remaining = deadlineMs == null
+              ? GranPalDemoConstants.fallCheckCountdown.inSeconds
+              : PendingBackgroundFallCheck(
+                  fallId: fallId,
+                  deadlineEpochMs: deadlineMs,
+                ).secondsRemainingAt(_clock());
+          navigator.popUntil((route) => route.isFirst);
+          await _waitForNextFrame();
+          if (!mounted) return;
+          if (remaining <= 0) {
+            AlertEvent? alert;
+            if (await BackgroundFallService.claimFallResolution(fallId)) {
+              alert = await _repository.triggerSos(
+                type: AlertType.possibleFallNoResponse,
+                alertId: backgroundFallSosAlertId(fallId),
+              );
+            } else {
+              await _reloadRepositoryWithBackgroundSync();
+              alert = _repository.activeEmergencyAlert;
+            }
+            if (!mounted || alert == null) return;
+            _deliveries.start(alert.id);
+            unawaited(_openSosScreen(alert));
+          } else {
+            unawaited(
+              _openSafetyFlow(
+                checkForFall: true,
+                initialSecondsRemaining: remaining,
+                playInitialAlerts: false,
+                backgroundFallId: fallId,
+              ),
+            );
+          }
+        case NotificationTapAction.elderFallCheckOk:
+          final fallId = target.targetId;
+          if (fallId == null) return;
+          await BackgroundFallService.notifyFallResolved(
+            fallId,
+            needHelp: false,
+          );
+          if (!mounted) return;
+          if (await BackgroundFallService.claimFallResolution(fallId)) {
+            if (!mounted) return;
+            await _repository.recordFallCheckOk(
+              alertId: backgroundFallOkAlertId(fallId),
+            );
+          }
+        case NotificationTapAction.elderFallCheckHelp:
+          final fallId = target.targetId;
+          if (fallId == null) return;
+          await BackgroundFallService.notifyFallResolved(
+            fallId,
+            needHelp: true,
+          );
+          if (BackgroundFallService.isSupported) {
+            await _reloadRepositoryWithBackgroundSync();
+          }
+          if (!mounted) return;
+          if (_repository.selectedRole != AppRole.elder) {
+            await _repository.selectRole(AppRole.elder);
+          }
+          if (!mounted) return;
+          AlertEvent? alert = _repository.activeEmergencyAlert;
+          if (alert == null &&
+              await BackgroundFallService.claimFallResolution(fallId)) {
+            alert = await _repository.triggerSos(
+              type: AlertType.helpRequested,
+              alertId: backgroundFallSosAlertId(fallId),
+            );
+          }
+          if (!mounted) return;
+          navigator.popUntil((route) => route.isFirst);
+          await _waitForNextFrame();
+          if (!mounted) return;
+          if (alert != null) {
+            _deliveries.start(alert.id);
+            unawaited(_openSosScreen(alert));
+          }
         case NotificationTapAction.caregiverEmergency:
           final alertId = target.targetId;
           if (alertId == null) return;
+          if (BackgroundFallService.isSupported) {
+            await _reloadRepositoryWithBackgroundSync(
+              notifiedEmergencyId: alertId,
+            );
+          }
+          if (!mounted) return;
           final exists = _repository.alerts.any((alert) => alert.id == alertId);
           if (!exists) return;
           if (_repository.selectedRole != AppRole.caregiver) {
@@ -553,6 +966,10 @@ class _GranPalAppState extends State<GranPalApp> {
             navigator.push<void>(caregiverEmergencyRoute(_repository, alertId)),
           );
         case NotificationTapAction.caregiverAlerts:
+          if (BackgroundFallService.isSupported) {
+            await _reloadRepositoryWithBackgroundSync();
+          }
+          if (!mounted) return;
           if (_repository.selectedRole != AppRole.caregiver) {
             await _repository.selectRole(AppRole.caregiver);
           }
@@ -658,10 +1075,13 @@ class _GranPalAppState extends State<GranPalApp> {
           if (await confirmDemoReset(context) == true && context.mounted) {
             _notificationsSnapshotReady = false;
             try {
+              await _stopBackgroundFallService(force: true);
+              await BackgroundFallService.clearAllState();
               await GranPalNotifications.cancelAll();
               await _repository.resetDemoData();
               _locationPermissionRequested = false;
               _notificationPermissionRequested = false;
+              _backgroundPermissionsRequested = false;
             } finally {
               if (mounted) {
                 _snapshotNotificationState();
@@ -719,7 +1139,12 @@ class _GranPalAppState extends State<GranPalApp> {
     }
   }
 
-  Future<void> _openSafetyFlow({bool checkForFall = false}) async {
+  Future<void> _openSafetyFlow({
+    bool checkForFall = false,
+    int? initialSecondsRemaining,
+    bool playInitialAlerts = true,
+    String? backgroundFallId,
+  }) async {
     final navigator = _navigatorKey.currentState;
     if (navigator == null || _repository.selectedRole != AppRole.elder) {
       return;
@@ -736,19 +1161,40 @@ class _GranPalAppState extends State<GranPalApp> {
               alertRecipients: _alertRecipients,
               voicePromptsEnabled: _repository.settings.voicePromptsEnabled,
               vibrationEnabled: _repository.settings.vibrationEnabled,
+              initialSecondsRemaining: initialSecondsRemaining,
+              playInitialAlerts: playInitialAlerts,
             ),
           ),
         );
         if (!mounted || response == null) return;
-        if (response == FallResponse.okay) {
-          await _repository.recordFallCheckOk();
+        if (backgroundFallId != null &&
+            !await BackgroundFallService.claimFallResolution(
+              backgroundFallId,
+            )) {
+          // If the background service already escalated at t = 0, still open E5
+          // when Grandpa asked for help or timed out.
+          if (response != FallResponse.okay && mounted) {
+            await _reloadRepositoryWithBackgroundSync();
+            alert = _repository.activeEmergencyAlert;
+          }
+          if (alert == null) return;
+        } else if (response == FallResponse.okay) {
+          await _repository.recordFallCheckOk(
+            alertId: backgroundFallId == null
+                ? null
+                : backgroundFallOkAlertId(backgroundFallId),
+          );
           return;
+        } else {
+          alert = await _repository.triggerSos(
+            type: response == FallResponse.timedOut
+                ? AlertType.possibleFallNoResponse
+                : AlertType.helpRequested,
+            alertId: backgroundFallId == null
+                ? null
+                : backgroundFallSosAlertId(backgroundFallId),
+          );
         }
-        alert = await _repository.triggerSos(
-          type: response == FallResponse.timedOut
-              ? AlertType.possibleFallNoResponse
-              : AlertType.helpRequested,
-        );
         if (!mounted) return;
         // Receipts keep advancing after E5 is closed with Android Back.
         _deliveries.start(alert.id);
@@ -758,6 +1204,7 @@ class _GranPalAppState extends State<GranPalApp> {
       } finally {
         _fallCheckOpen = false;
         FallDetectionService.resetDetector();
+        unawaited(BackgroundFallService.resetDetector());
       }
 
       if (!mounted || _repository.selectedRole != AppRole.elder) return;
