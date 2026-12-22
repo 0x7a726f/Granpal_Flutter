@@ -6,6 +6,7 @@ import '../atoms/granpal_action_button.dart';
 import '../molecules/granpal_text_field.dart';
 import '../molecules/medication_frequency_field.dart';
 import '../molecules/reminder_time_field.dart';
+import '../templates/granpal_actions_layout.dart';
 
 typedef MedicationDraft = ({
   String name,
@@ -74,80 +75,62 @@ class _AddMedicationFormState extends State<AddMedicationForm> {
   Widget build(BuildContext context) {
     return SafeArea(
       top: false,
-      child: Column(
-        children: [
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
-              children: [
-                Text(
-                  'Sample medication',
-                  style: Theme.of(context).textTheme.headlineMedium,
-                ),
-                const SizedBox(height: GranPalSpacing.space24),
-                GranPalTextField(
-                  label: 'Medication name',
-                  hint: 'Enter medication name',
-                  controller: _name,
-                  errorText: _nameError,
-                  textInputAction: TextInputAction.next,
-                  onChanged: (value) {
-                    if (_nameError != null && value.trim().isNotEmpty) {
-                      setState(() => _nameError = null);
-                    }
-                  },
-                ),
-                const SizedBox(height: GranPalSpacing.formFieldGap),
-                GranPalTextField(
-                  label: 'Prescribed dose',
-                  hint: 'e.g. 1 tablet',
-                  controller: _dosage,
-                  errorText: _doseError,
-                  textInputAction: TextInputAction.done,
-                  onChanged: (value) {
-                    if (_doseError != null && value.trim().isNotEmpty) {
-                      setState(() => _doseError = null);
-                    }
-                  },
-                ),
-                const SizedBox(height: GranPalSpacing.formFieldGap),
-                ReminderTimeField(
-                  value: _reminderTime,
-                  onChanged: (time) => setState(() => _reminderTime = time),
-                ),
-                const SizedBox(height: GranPalSpacing.formFieldGap),
-                MedicationFrequencyField(
-                  value: _frequency,
-                  onChanged: (frequency) =>
-                      setState(() => _frequency = frequency),
-                ),
-              ],
-            ),
+      child: GranPalActionsLayout(
+        content: [
+          const Text('Sample medication', style: GranPalTextStyles.headline),
+          const SizedBox(height: GranPalSpacing.space24),
+          GranPalTextField(
+            label: 'Medication name',
+            hint: 'Enter medication name',
+            controller: _name,
+            errorText: _nameError,
+            textInputAction: TextInputAction.next,
+            onChanged: (value) {
+              if (_nameError != null && value.trim().isNotEmpty) {
+                setState(() => _nameError = null);
+              }
+            },
           ),
-          if (widget.saveError case final error?)
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: GranPalSpacing.screenMargin,
-              ),
-              child: Semantics(
-                liveRegion: true,
-                child: Text(
-                  error,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+          const SizedBox(height: GranPalSpacing.formFieldGap),
+          GranPalTextField(
+            label: 'Prescribed dose',
+            hint: 'e.g. 1 tablet',
+            controller: _dosage,
+            errorText: _doseError,
+            textInputAction: TextInputAction.done,
+            onChanged: (value) {
+              if (_doseError != null && value.trim().isNotEmpty) {
+                setState(() => _doseError = null);
+              }
+            },
+          ),
+          const SizedBox(height: GranPalSpacing.formFieldGap),
+          ReminderTimeField(
+            value: _reminderTime,
+            onChanged: (time) => setState(() => _reminderTime = time),
+          ),
+          const SizedBox(height: GranPalSpacing.formFieldGap),
+          MedicationFrequencyField(
+            value: _frequency,
+            onChanged: (frequency) => setState(() => _frequency = frequency),
+          ),
+          if (widget.saveError case final error?) ...[
+            const SizedBox(height: GranPalSpacing.space16),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                error,
+                style: GranPalTextStyles.bodyDefault.copyWith(
+                  color: GranPalColors.statusDanger,
                 ),
               ),
             ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              GranPalSpacing.screenMargin,
-              GranPalSpacing.space16,
-              GranPalSpacing.screenMargin,
-              GranPalSpacing.space24,
-            ),
-            child: GranPalActionButton(
-              label: 'Save medication',
-              onPressed: widget.onSave == null ? null : _save,
-            ),
+          ],
+        ],
+        actions: [
+          GranPalActionButton(
+            label: 'Save medication',
+            onPressed: widget.onSave == null ? null : _save,
           ),
         ],
       ),

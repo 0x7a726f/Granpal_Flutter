@@ -37,10 +37,10 @@ class CaregiverHomeScreen extends StatefulWidget {
   final VoidCallback onOpenDemoControls;
 
   @override
-  State<CaregiverHomeScreen> createState() => _CaregiverHomeScreenState();
+  State<CaregiverHomeScreen> createState() => CaregiverHomeScreenState();
 }
 
-class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
+class CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
   CaregiverDestination _destination = CaregiverDestination.home;
   bool _savingSuggestion = false;
 
@@ -49,6 +49,11 @@ class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
   /// tiles before anyone looks at it (OpenStreetMap's tile policy asks apps
   /// not to). Once opened it stays built, so its pan and zoom are kept.
   bool _locationOpened = false;
+
+  /// Keeps the C2 map widget (and its pan, zoom and tile provider) alive when
+  /// the page switches between its fitted Column and scrollable ListView
+  /// layouts (for example when an alert banner appears or disappears).
+  final GlobalKey _locationMapKey = GlobalKey();
 
   void _openPage(Widget page) {
     if (ModalRoute.isCurrentOf(context) != true) return;
@@ -62,6 +67,22 @@ class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
         _locationOpened = true;
       }
     });
+  }
+
+  /// Switches the active caregiver tab (used when routing from a notification).
+  void selectDestination(CaregiverDestination destination) =>
+      _selectDestination(destination);
+
+  /// Switches to the Medications tab (C3) and opens the C3a suggestion dialog
+  /// for [medicationId] when that suggestion is still active.
+  Future<void> openSuggestionForMedication(String medicationId) async {
+    _selectDestination(CaregiverDestination.medications);
+    final suggestion = widget.repository.reminderSuggestions
+        .where((item) => item.medicationId == medicationId)
+        .firstOrNull;
+    if (suggestion != null) {
+      await _respondToSuggestion(suggestion);
+    }
   }
 
   void _openEmergency(AlertEvent alert) {
@@ -138,6 +159,7 @@ class _CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
                   GranPalActionsLayout.fixedActionsMaxScale &&
               constraints.maxHeight >= CaregiverHomeScreen.locationFitMinHeight;
           final card = GranPalMapCard(
+            key: _locationMapKey,
             location: location,
             now: widget.repository.now,
             size: fit ? MapCardSize.large : MapCardSize.medium,

@@ -318,6 +318,46 @@ void main() {
     );
 
     testWidgets(
+      'Switch role (keep data) does not re-prompt denied location permission, while Reset demo data does',
+      (tester) async {
+        final fake = _FakeLocationEngine(grantStart: false)..install();
+        addTearDown(fake.uninstall);
+        await tester.binding.setSurfaceSize(const Size(412, 917));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final now = DateTime(2026, 12, 10, 14, 5);
+        final db = InMemoryGranPalDatabase();
+        await db.initialize(referenceTime: now);
+        await db.saveSettings(const AppSettings(selectedRole: AppRole.elder));
+        await tester.pumpWidget(GranPalApp(database: db, clock: () => now));
+        await tester.pumpAndSettle();
+
+        // Elder denies permission on first entry.
+        expect(fake.startPermissionFlags, [true]);
+
+        // Switch role (keep data) -> Caregiver -> Switch role (keep data) -> Elder:
+        // must NOT re-prompt for location permission.
+        await _chooseDemoAction(tester, 'Switch role (keep data)');
+        await _tap(tester, AppRole.caregiver.label);
+        expect(fake.startPermissionFlags, [true, false]);
+
+        await _chooseDemoAction(tester, 'Switch role (keep data)');
+        await _tap(tester, AppRole.elder.label);
+        expect(fake.startPermissionFlags, [true, false, false]);
+
+        // Reset demo data -> Caregiver -> Switch role -> Elder:
+        // starting on Caregiver must not consume Elder's first permission prompt.
+        await _chooseDemoAction(tester, 'Reset demo data');
+        await _tap(tester, 'Reset');
+        await _tap(tester, AppRole.caregiver.label);
+        expect(fake.startPermissionFlags, [true, false, false, false]);
+        await _chooseDemoAction(tester, 'Switch role (keep data)');
+        await _tap(tester, AppRole.elder.label);
+        expect(fake.startPermissionFlags, [true, false, false, false, true]);
+      },
+    );
+
+    testWidgets(
       'survives Android pause/resume while the system location permission dialog is open',
       (tester) async {
         final completer = Completer<bool>();

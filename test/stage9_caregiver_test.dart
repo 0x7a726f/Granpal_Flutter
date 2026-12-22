@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:granpal/data/data.dart';
 import 'package:granpal/main.dart';
 import 'package:granpal/screens/caregiver/caregiver_alerts_screen.dart';
+import 'package:granpal/screens/caregiver/caregiver_home_screen.dart';
 import 'package:granpal/theme/theme.dart';
 import 'package:granpal/widgets/molecules/granpal_map_card.dart';
 import 'package:granpal/widgets/molecules/granpal_menu_row.dart';
@@ -740,4 +741,55 @@ void main() {
     await _tab(tester, 'Location');
     expect(identical(tester.state(maps.last), c2), isTrue);
   });
+
+  testWidgets(
+    'C2 preserves GranPalMapCard state when an alert banner toggles fit layout',
+    (tester) async {
+      final now = DateTime(2026, 12, 10, 14, 5);
+      final repository = GranPalRepository(
+        InMemoryGranPalDatabase(),
+        clock: () => now,
+      );
+      addTearDown(repository.dispose);
+      await repository.initialize();
+      await repository.selectRole(AppRole.caregiver);
+
+      // 670 dp height: 670 - 65 (app bar) - 80 (nav bar) = 525 dp >= 504
+      // without a banner (fit == true), and drops below 504 dp once the
+      // emergency alert banner appears (fit == false).
+      await tester.binding.setSurfaceSize(const Size(412, 670));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: GranPalTheme.light(),
+          home: ListenableBuilder(
+            listenable: repository,
+            builder: (context, _) => CaregiverHomeScreen(
+              repository: repository,
+              onOpenDemoControls: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await _tab(tester, 'Location');
+      final mapFinder = find.byType(GranPalMapCard).hitTestable();
+      expect(tester.widget<GranPalMapCard>(mapFinder).fitHeight, isTrue);
+      final stateBefore = tester.state(mapFinder);
+
+      // Emergency banner shrinks the Location tab below locationFitMinHeight.
+      await repository.triggerSos(initialStatus: DeliveryStatus.delivered);
+      await tester.pumpAndSettle();
+      expect(find.text('SOS alert'), findsOneWidget);
+      expect(tester.widget<GranPalMapCard>(mapFinder).fitHeight, isFalse);
+      expect(identical(tester.state(mapFinder), stateBefore), isTrue);
+
+      // Cancelling the emergency restores the fitted layout, still same state.
+      await repository.cancelActiveSos();
+      await tester.pumpAndSettle();
+      expect(tester.widget<GranPalMapCard>(mapFinder).fitHeight, isTrue);
+      expect(identical(tester.state(mapFinder), stateBefore), isTrue);
+    },
+  );
 }

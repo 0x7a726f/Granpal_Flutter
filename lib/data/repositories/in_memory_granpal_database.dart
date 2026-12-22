@@ -22,10 +22,14 @@ class InMemoryGranPalDatabase implements GranPalDatabase {
       _applySeed(GranPalSeedData.build(referenceTime: now));
     } else if (today > lastDay) {
       for (final item in _medications.values) {
-        final missed = missedDoseConfirmationForDay(item, lastDay);
-        if (missed != null &&
-            !_doseConfirmations.any((c) => c.id == missed.id)) {
-          _doseConfirmations.add(missed);
+        for (final missed in missedDoseConfirmationsForRange(
+          item,
+          lastDay,
+          today,
+        )) {
+          if (!_doseConfirmations.any((c) => c.id == missed.id)) {
+            _doseConfirmations.add(missed);
+          }
         }
       }
       _medications.updateAll((_, item) => rollMedicationToDay(item, now));

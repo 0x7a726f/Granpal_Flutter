@@ -28,10 +28,7 @@ class MedicationList extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
       children: [
-        Text(
-          'Today’s schedule',
-          style: Theme.of(context).textTheme.headlineMedium,
-        ),
+        const Text('Today’s schedule', style: GranPalTextStyles.headline),
         const SizedBox(height: GranPalSpacing.space16),
         if (medications.isEmpty) const Text('No medications scheduled.'),
         for (final (index, medication) in medications.indexed) ...[

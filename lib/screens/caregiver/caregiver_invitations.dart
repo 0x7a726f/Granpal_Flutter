@@ -245,65 +245,111 @@ class ConnectedPeopleScreen extends StatelessWidget {
   final GranPalRepository repository;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: const GranPalTopAppBar.subpage(title: 'Connected people'),
-    // In the bottom bar, so the C7b snackbar appears just above the button.
-    bottomNavigationBar: SafeArea(
-      top: false,
-      minimum: const EdgeInsets.fromLTRB(
-        GranPalSpacing.screenMargin,
-        GranPalSpacing.space16,
-        GranPalSpacing.screenMargin,
-        GranPalSpacing.space24,
-      ),
-      child: GranPalActionButton(
-        label: 'Invite caregiver',
-        onPressed: () =>
-            openCaregiverInvitation(context, repository, forOlderAdult: false),
-      ),
-    ),
-    body: SafeArea(
-      top: false,
-      child: ListenableBuilder(
-        listenable: repository,
-        builder: (context, _) {
-          final elder = repository.activeElder;
-          final caregivers = repository.activeElderCaregivers;
-          final hasCaregivers = caregivers.any((c) => !c.isPendingInvitation);
-          return ListView(
-            padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
-            children: [
-              const Text('Connected people', style: GranPalTextStyles.headline),
-              const SizedBox(height: GranPalSpacing.space16),
-              Text(
-                'People connected to ${elder.name}.',
-                style: GranPalTextStyles.bodyDefault.copyWith(
-                  color: GranPalColors.textSecondary,
-                ),
-              ),
-              const SizedBox(height: GranPalSpacing.space16),
-              GranPalInfoCard(
-                title: elder.name,
-                subtitle: hasCaregivers
-                    ? 'Sharing care with ${repository.activeCaregiversSummary}'
-                    : 'No caregivers yet',
-                icon: Icons.person_outline,
-                tone: InfoCardTone.success,
-              ),
-              for (final caregiver in caregivers) ...[
-                const SizedBox(height: GranPalSpacing.space16),
-                GranPalInfoCard(
-                  title: caregiver.displayName,
-                  subtitle: caregiver.isPendingInvitation
-                      ? '${caregiver.relationship} · Invitation pending'
-                      : caregiver.subtitle,
-                  icon: Icons.person_outline,
-                ),
-              ],
-            ],
-          );
-        },
-      ),
-    ),
-  );
+  Widget build(BuildContext context) {
+    const appBar = GranPalTopAppBar.subpage(title: 'Connected people');
+    // Match GranPalActionsLayout's threshold (measure 16 dp body text for
+    // Android 14+ nonlinear font scaling).
+    const bodyText = 16.0;
+    final scale = MediaQuery.textScalerOf(context).scale(bodyText) / bodyText;
+    // Use viewPaddingOf so transient keyboard dismissal insets while popping
+    // C7a do not briefly flip pinButton on short viewports.
+    final padding = MediaQuery.viewPaddingOf(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final bodyHeight =
+            constraints.maxHeight -
+            padding.top -
+            padding.bottom -
+            appBar.preferredSize.height;
+        final pinButton =
+            scale <= GranPalActionsLayout.fixedActionsMaxScale &&
+            bodyHeight >= GranPalActionsLayout.fixedActionsMinHeight;
+        final inviteButton = GranPalActionButton(
+          label: 'Invite caregiver',
+          onPressed: () => openCaregiverInvitation(
+            context,
+            repository,
+            forOlderAdult: false,
+          ),
+        );
+        return Scaffold(
+          appBar: appBar,
+          // At normal scale, keep the button in the bottom bar so the C7b
+          // snackbar appears just above it. With larger text or short screens,
+          // let it scroll with the page instead so it never eats half the view.
+          bottomNavigationBar: pinButton
+              ? SafeArea(
+                  top: false,
+                  minimum: const EdgeInsets.fromLTRB(
+                    GranPalSpacing.screenMargin,
+                    GranPalSpacing.space16,
+                    GranPalSpacing.screenMargin,
+                    GranPalSpacing.space24,
+                  ),
+                  child: inviteButton,
+                )
+              : null,
+          body: SafeArea(
+            top: false,
+            child: ListenableBuilder(
+              listenable: repository,
+              builder: (context, _) {
+                final elder = repository.activeElder;
+                final caregivers = repository.activeElderCaregivers;
+                final hasCaregivers = caregivers.any(
+                  (c) => !c.isPendingInvitation,
+                );
+                final content = [
+                  const Text(
+                    'Connected people',
+                    style: GranPalTextStyles.headline,
+                  ),
+                  Text(
+                    'People connected to ${elder.name}.',
+                    style: GranPalTextStyles.bodyDefault.copyWith(
+                      color: GranPalColors.textSecondary,
+                    ),
+                  ),
+                  GranPalInfoCard(
+                    title: elder.name,
+                    subtitle: hasCaregivers
+                        ? 'Sharing care with ${repository.activeCaregiversSummary}'
+                        : 'No caregivers yet',
+                    icon: Icons.person_outline,
+                    tone: InfoCardTone.success,
+                  ),
+                  for (final caregiver in caregivers)
+                    GranPalInfoCard(
+                      title: caregiver.displayName,
+                      subtitle: caregiver.isPendingInvitation
+                          ? '${caregiver.relationship} · Invitation pending'
+                          : caregiver.subtitle,
+                      icon: Icons.person_outline,
+                    ),
+                ];
+                if (!pinButton) {
+                  return GranPalActionsLayout(
+                    fixActions: false,
+                    contentGap: GranPalSpacing.space16,
+                    content: content,
+                    actions: [inviteButton],
+                  );
+                }
+                return ListView(
+                  padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
+                  children: [
+                    for (final (index, item) in content.indexed) ...[
+                      if (index > 0)
+                        const SizedBox(height: GranPalSpacing.space16),
+                      item,
+                    ],
+                  ],
+                );
+              },
+            ),
+          ),
+        );
+      },
+    );
+  }
 }

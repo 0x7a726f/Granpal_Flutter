@@ -31,11 +31,18 @@ class GranPalRepository extends ChangeNotifier {
   List<Medication> _medications = const [];
   List<DoseConfirmation> _doseConfirmations = const [];
   List<AlertEvent> _alerts = const [];
+  List<AlertEvent> _initialMissedDoseAlerts = const [];
   AppSettings _settings = const AppSettings();
 
   bool get isLoaded => _isLoaded;
   AppSettings get settings => _settings;
   AppRole? get selectedRole => _settings.selectedRole;
+
+  /// Missed-dose alerts newly created during the most recent [initialize]
+  /// pass (for example when reopening the app after a dose became 60 minutes
+  /// overdue), excluding historical alerts already persisted before startup.
+  List<AlertEvent> get initialMissedDoseAlerts =>
+      List.unmodifiable(_initialMissedDoseAlerts);
 
   List<Person> get people => List.unmodifiable(_people);
   List<Caregiver> get caregivers => List.unmodifiable(_caregivers);
@@ -223,7 +230,8 @@ class GranPalRepository extends ChangeNotifier {
     await _database.initialize(referenceTime: now);
     await _reload();
     _loadedMedicationDay = medicationDayKey(now);
-    await _markOverdueDosesMissed();
+    final missed = await _markOverdueDosesMissed();
+    _initialMissedDoseAlerts = missed.alerts;
   }
 
   /// Refreshes today's dose state when returning to the app after midnight.
@@ -241,7 +249,7 @@ class GranPalRepository extends ChangeNotifier {
     if (loadedDay == null) return const [];
     if (medicationDayKey(_clock()) > loadedDay) {
       await initialize();
-      return const [];
+      return _initialMissedDoseAlerts;
     }
     final result = await _markOverdueDosesMissed();
     if (!result.changed) notifyListeners();
@@ -362,7 +370,10 @@ class GranPalRepository extends ChangeNotifier {
 
   /// Demo Controls (D5): wipe all edits back to clean seeded defaults + S0.
   Future<void> resetDemoData() async {
-    await _database.resetToSeedData(referenceTime: _clock());
+    final now = _clock();
+    await _database.resetToSeedData(referenceTime: now);
+    _initialMissedDoseAlerts = const [];
+    _loadedMedicationDay = medicationDayKey(now);
     await _reload();
   }
 

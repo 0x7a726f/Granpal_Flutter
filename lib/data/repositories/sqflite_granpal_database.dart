@@ -80,8 +80,11 @@ class SqfliteGranPalDatabase implements GranPalDatabase {
       final batch = transaction.batch();
       for (final row in medications) {
         final previous = Medication.fromMap(row);
-        final missed = missedDoseConfirmationForDay(previous, lastDay);
-        if (missed != null) {
+        for (final missed in missedDoseConfirmationsForRange(
+          previous,
+          lastDay,
+          today,
+        )) {
           batch.insert(
             'dose_confirmations',
             _confirmationRow(missed),
