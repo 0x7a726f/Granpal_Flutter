@@ -225,11 +225,15 @@ class GranPalRepository extends ChangeNotifier {
   }
 
   /// Loads initial data and refreshes the schedule if the local day changed.
-  Future<void> initialize() async {
+  ///
+  /// The fall service passes `false` for [checkMissedDoses]: only the app
+  /// notifies Maria, and only about missed doses that it has found itself.
+  Future<void> initialize({bool checkMissedDoses = true}) async {
     final now = _clock();
     await _database.initialize(referenceTime: now);
     await _reload();
     _loadedMedicationDay = medicationDayKey(now);
+    if (!checkMissedDoses) return;
     final missed = await _markOverdueDosesMissed();
     _initialMissedDoseAlerts = missed.alerts;
   }
@@ -383,6 +387,9 @@ class GranPalRepository extends ChangeNotifier {
     _initialMissedDoseAlerts = const [];
     _loadedMedicationDay = medicationDayKey(now);
     await _reload();
+    // An evening reset gets its missed doses and C10 alerts at once, like an
+    // evening first launch.
+    await _markOverdueDosesMissed();
   }
 
   // ---------------------------------------------------------------------------

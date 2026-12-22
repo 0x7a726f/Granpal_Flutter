@@ -55,8 +55,9 @@ class PackageLocationEngine implements LocationEngine {
   static const updateInterval = Duration(seconds: 5);
   static const minimumDistanceMetres = 10;
 
+  static Geocoding? _geocoding;
+
   StreamSubscription<Position>? _subscription;
-  Geocoding? _geocoding;
   int _session = 0;
   int _fixSerial = 0;
   double? _lastLatitude;
@@ -116,22 +117,24 @@ class PackageLocationEngine implements LocationEngine {
     _lastLatitude = latitude;
     _lastLongitude = longitude;
     final serial = ++_fixSerial;
-    final label = await _placeLabel(latitude, longitude);
+    final label = await placeLabel(latitude, longitude);
     // Drop the reading if GPS stopped or a newer reading arrived meanwhile.
     if (session != _session || serial != _fixSerial) return;
     onFix(latitude, longitude, label);
   }
 
-  Future<String> _placeLabel(double latitude, double longitude) async {
+  /// Street name of a place, for the app and for the fall service. Empty when
+  /// there is no geocoder, or no answer within 2 seconds (without internet
+  /// Android never answers): the coordinates are shown instead, and an SOS
+  /// does not wait.
+  static Future<String> placeLabel(double latitude, double longitude) async {
     try {
       final geocoding = _geocoding ??= Geocoding(locale: const Locale('en'));
-      final places = await geocoding.placemarkFromCoordinates(
-        latitude,
-        longitude,
-      );
+      final places = await geocoding
+          .placemarkFromCoordinates(latitude, longitude)
+          .timeout(const Duration(seconds: 2));
       return formatPlacemark(places.firstOrNull) ?? '';
     } catch (_) {
-      // No geocoder or no internet: the wrapper shows coordinates instead.
       return '';
     }
   }

@@ -2,6 +2,10 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geocoding/geocoding.dart' show Placemark;
+// The plugin's own base classes, only to stand in for Android's geocoder.
+// ignore: depend_on_referenced_packages
+import 'package:geocoding_platform_interface/geocoding_platform_interface.dart'
+    as platform;
 import 'package:granpal/data/data.dart';
 import 'package:granpal/main.dart';
 import 'package:granpal/services/elder_location_service.dart';
@@ -57,6 +61,24 @@ class _FakeLocationEngine implements LocationEngine {
   }
 }
 
+/// Android without internet: a street name question never gets an answer.
+class _OfflineGeocoding extends platform.GeocodingPlatformFactory {
+  @override
+  platform.Geocoding createGeocoding(platform.GeocodingCreationParams params) =>
+      _OfflineGeocoder(params);
+}
+
+class _OfflineGeocoder extends platform.Geocoding {
+  _OfflineGeocoder(super.params) : super.implementation();
+
+  @override
+  Future<List<Placemark>> placemarkFromCoordinates(
+    double latitude,
+    double longitude, {
+    Locale? locale,
+  }) => Completer<List<Placemark>>().future;
+}
+
 Future<void> _tap(WidgetTester tester, String label) async {
   await tester.tap(find.text(label).hitTestable());
   await tester.pumpAndSettle();
@@ -79,6 +101,22 @@ void main() {
   });
 
   group('Place labels from Android\'s geocoder (geocoding package)', () {
+    testWidgets('gives up after 2 seconds without internet', (tester) async {
+      platform.GeocodingPlatformFactory.instance = _OfflineGeocoding();
+      String? answer;
+      unawaited(
+        PackageLocationEngine.placeLabel(
+          37.9755,
+          23.7348,
+        ).then((label) => answer = label),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(answer, isNull);
+      // Empty means: show the coordinates.
+      await tester.pump(const Duration(seconds: 1));
+      expect(answer, isEmpty);
+    });
+
     String? label(Placemark place) =>
         PackageLocationEngine.formatPlacemark(place);
 

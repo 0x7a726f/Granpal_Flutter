@@ -163,6 +163,27 @@ void main() {
     );
   });
 
+  testWidgets('listening bar without a microphone asks for a tap', (
+    tester,
+  ) async {
+    var taps = 0;
+    await _show(
+      tester,
+      SizedBox(
+        width: 364,
+        child: GranPalListeningBar(
+          hint: 'Say “I’m OK” or “Help”',
+          state: ListeningBarState.unavailable,
+          onTap: () => taps++,
+        ),
+      ),
+    );
+    expect(find.text('Listening…'), findsNothing);
+    expect(find.text('Say “I’m OK” or “Help”'), findsNothing);
+    await tester.tap(find.text('Tap to choose a reply'));
+    expect(taps, 1);
+  });
+
   testWidgets('countdown: Running above 5 s, Urgent from 5 s', (tester) async {
     await _show(tester, const GranPalCountdown(secondsLeft: 6));
     expect(find.text('6 seconds left'), findsOneWidget);

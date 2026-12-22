@@ -806,6 +806,16 @@ void main() {
         final db = InMemoryGranPalDatabase();
         await db.initialize(referenceTime: DateTime(2026, 12, 16, 10, 0));
 
+        // The fall service opens the same data first, for example after the
+        // phone restarts. It must leave the missed doses to the app, or Maria
+        // would never be notified.
+        final service = GranPalRepository(
+          db,
+          clock: () => DateTime(2026, 12, 17, 15, 2),
+        );
+        addTearDown(service.dispose);
+        await service.initialize(checkMissedDoses: false);
+
         await tester.pumpWidget(
           GranPalApp(database: db, clock: () => DateTime(2026, 12, 17, 15, 5)),
         );

@@ -50,10 +50,12 @@ Future<void> _holdSos(WidgetTester tester) async {
   expect(find.text('Help is on the way'), findsOneWidget);
 }
 
+/// These tests have no microphone, so the bar offers the touch reply.
 Future<void> _openListeningBar(WidgetTester tester) async {
-  await tester.ensureVisible(find.text('Listening…'));
+  expect(find.text('Listening…'), findsNothing);
+  await tester.ensureVisible(find.text('Tap to choose a reply'));
   await tester.pumpAndSettle();
-  await _tap(tester, 'Listening…');
+  await _tap(tester, 'Tap to choose a reply');
 }
 
 Future<AlertEvent> _activeAlert(InMemoryGranPalDatabase database) async =>
@@ -80,7 +82,76 @@ class _DelayedDeliveryDatabase extends InMemoryGranPalDatabase {
   }
 }
 
+/// Fails like a database that stays busy, until [failing] is `false`.
+class _FailingDatabase extends InMemoryGranPalDatabase {
+  bool failing = false;
+
+  @override
+  Future<void> initialize({DateTime? referenceTime}) async {
+    if (failing) throw Exception('database is locked');
+    await super.initialize(referenceTime: referenceTime);
+  }
+
+  @override
+  Future<void> upsertAlert(AlertEvent alert) async {
+    if (failing) throw Exception('database is locked');
+    await super.upsertAlert(alert);
+  }
+}
+
 void main() {
+  testWidgets('a start-up that fails shows a message and can be repeated', (
+    tester,
+  ) async {
+    final database = _FailingDatabase()..failing = true;
+    await tester.pumpWidget(GranPalApp(database: database));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not open GranPal.'), findsOneWidget);
+
+    await _tap(tester, 'Try again');
+    expect(find.text('Could not open GranPal.'), findsOneWidget);
+
+    database.failing = false;
+    await _tap(tester, 'Try again');
+    expect(find.text('Could not open GranPal.'), findsNothing);
+    expect(find.text('I want help and reminders'), findsOneWidget);
+  });
+
+  testWidgets('an SOS or a cancellation that is not saved says so', (
+    tester,
+  ) async {
+    final database = _FailingDatabase();
+    await _launchAsElder(tester, storage: database);
+    final sos = find.byType(SosHoldButton);
+    await tester.ensureVisible(sos);
+    await tester.pumpAndSettle();
+    database.failing = true;
+    final hold = await tester.startGesture(tester.getCenter(sos));
+    await tester.pump(GranPalDemoConstants.sosHoldDuration);
+    await hold.up();
+    await tester.pumpAndSettle();
+    expect(find.text('Could not send the alert. Try again.'), findsOneWidget);
+    expect(find.text('Help is on the way'), findsNothing);
+    await _tap(tester, 'Close');
+
+    database.failing = false;
+    await _holdSos(tester);
+
+    database.failing = true;
+    await _tap(tester, 'Cancel – I’m fine');
+    await _tap(tester, 'Yes, I’m fine');
+    expect(find.text('Could not cancel the alert. Try again.'), findsOneWidget);
+
+    database.failing = false;
+    await _tap(tester, 'Cancel – I’m fine');
+    await _tap(tester, 'Yes, I’m fine');
+    expect(find.text('Help is on the way'), findsNothing);
+    expect(
+      (await database.getAlerts()).where((alert) => alert.isActive),
+      isEmpty,
+    );
+  });
+
   testWidgets('a short tap, early release and moving away leave SOS idle', (
     tester,
   ) async {
@@ -194,10 +265,7 @@ void main() {
     await _openListeningBar(tester);
     expect(_voiceDialog, findsOneWidget);
     expect(find.text('Voice response'), findsOneWidget);
-    expect(
-      find.text('Choose the phrase to simulate your reply.'),
-      findsOneWidget,
-    );
+    expect(find.text('Choose your reply.'), findsOneWidget);
     expect(
       find.descendant(of: _voiceDialog, matching: find.text('Help')),
       findsOneWidget,
@@ -250,7 +318,6 @@ void main() {
   ) async {
     final database = await _launchAsElder(tester);
     await _tap(tester, 'Open reminder');
-    expect(find.text('Say “I’ve taken it” or “Later”'), findsOneWidget);
     await _openListeningBar(tester);
     expect(
       find.descendant(of: _voiceDialog, matching: find.text('Later')),

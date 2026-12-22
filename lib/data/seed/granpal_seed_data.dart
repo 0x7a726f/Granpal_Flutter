@@ -124,6 +124,7 @@ abstract final class GranPalSeedData {
     final morningConfirmation = _atTime(today, 8, 4);
     final morningWasConfirmed = !morningConfirmation.isAfter(now);
     final prototypeFallTime = _atTime(today, 12, 31);
+    final fallTime = prototypeFallTime.isAfter(now) ? now : prototypeFallTime;
 
     final syntagmaLocation = LocationSnapshot(
       label: 'Near Syntagma, Athens',
@@ -196,7 +197,7 @@ abstract final class GranPalSeedData {
         addedDay: GranPalDemoConstants.seedMedicationAddedDay,
         todayStatus: morningWasConfirmed
             ? MedicationStatus.confirmed
-            : unconfirmedDoseStatus(now, 8, 0),
+            : doseStatusAtStartOfDay(now, 8, 0),
         todayConfirmedAt: morningWasConfirmed ? morningConfirmation : null,
       ),
       Medication(
@@ -208,7 +209,7 @@ abstract final class GranPalSeedData {
         scheduledMinute: 0,
         frequency: MedicationFrequency.daily,
         addedDay: GranPalDemoConstants.seedMedicationAddedDay,
-        todayStatus: unconfirmedDoseStatus(now, 14, 0),
+        todayStatus: doseStatusAtStartOfDay(now, 14, 0),
       ),
       Medication(
         id: 'med_evening',
@@ -219,7 +220,7 @@ abstract final class GranPalSeedData {
         scheduledMinute: 0,
         frequency: MedicationFrequency.daily,
         addedDay: GranPalDemoConstants.seedMedicationAddedDay,
-        todayStatus: unconfirmedDoseStatus(now, 20, 0),
+        todayStatus: doseStatusAtStartOfDay(now, 20, 0),
       ),
     ];
 
@@ -305,8 +306,14 @@ abstract final class GranPalSeedData {
         title: 'Grandpa needs help',
         subtitle: 'No answer to the safety check',
         detailText: 'No answer to the safety check within 20 seconds.',
-        timestamp: prototypeFallTime.isAfter(now) ? now : prototypeFallTime,
-        location: syntagmaLocation,
+        timestamp: fallTime,
+        // The place saved with the fall, read 2 minutes before it: Figma's
+        // C5 (243:1081), seen right after the 12:31 fall, says "Updated
+        // 2 min ago". Opened later in the day it says how old that place
+        // really is ("Updated 5 hr ago" at 17:31), not Grandpa's live one.
+        location: syntagmaLocation.copyWith(
+          updatedAt: fallTime.subtract(const Duration(minutes: 2)),
+        ),
         isActive: false,
         deliveries: const [
           AlertDeliveryReceipt(

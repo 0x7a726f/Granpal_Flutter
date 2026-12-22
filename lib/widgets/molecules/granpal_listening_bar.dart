@@ -2,8 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../theme/theme.dart';
 
-/// Figma Listening Bar states.
-enum ListeningBarState { listening, notUnderstood }
+/// Listening and not understood are the Figma Listening Bar states.
+/// Unavailable is ours, for a phone where GranPal cannot use the microphone.
+enum ListeningBarState { listening, notUnderstood, unavailable }
 
 /// GranPal Listening Bar (Figma molecule 94:543): mic badge, title, hint and
 /// a waveform, shown inside a screen that is already asking a question (E2,
@@ -31,6 +32,7 @@ class GranPalListeningBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final listening = state == ListeningBarState.listening;
+    final notUnderstood = state == ListeningBarState.notUnderstood;
     final content = Padding(
       padding: const EdgeInsets.symmetric(
         horizontal: GranPalSpacing.space16,
@@ -42,17 +44,17 @@ class GranPalListeningBar extends StatelessWidget {
             width: _badge,
             height: _badge,
             decoration: BoxDecoration(
-              color: listening
-                  ? GranPalColors.actionPrimary
-                  : GranPalColors.statusWarningBg,
+              color: notUnderstood
+                  ? GranPalColors.statusWarningBg
+                  : GranPalColors.actionPrimary,
               shape: BoxShape.circle,
             ),
             child: Icon(
               Icons.mic_none,
               size: GranPalSizes.icon,
-              color: listening
-                  ? GranPalColors.textOnAction
-                  : GranPalColors.statusWarning,
+              color: notUnderstood
+                  ? GranPalColors.statusWarning
+                  : GranPalColors.textOnAction,
             ),
           ),
           const SizedBox(width: GranPalSpacing.space12),
@@ -61,13 +63,20 @@ class GranPalListeningBar extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  listening ? 'Listening…' : 'Sorry, I didn’t catch that',
+                  switch (state) {
+                    ListeningBarState.listening => 'Listening…',
+                    ListeningBarState.notUnderstood =>
+                      'Sorry, I didn’t catch that',
+                    ListeningBarState.unavailable => 'Tap to choose a reply',
+                  },
                   style: GranPalTextStyles.labelDefault.copyWith(
                     color: GranPalColors.textPrimary,
                   ),
                 ),
                 Text(
-                  hint,
+                  state == ListeningBarState.unavailable
+                      ? 'The microphone is not available'
+                      : hint,
                   style: GranPalTextStyles.caption.copyWith(
                     color: GranPalColors.textSecondary,
                   ),

@@ -37,6 +37,11 @@ Future<void> _tab(WidgetTester tester, String label) async {
   await tester.pumpAndSettle();
 }
 
+// A fixed Wednesday 13:00, like Figma's demo day (Morning confirmed, the
+// 12:31 fall, Vitamin D next). The real clock would change C10 by the time
+// of day: after 15:00 a missed Vitamin D adds its own alert.
+final _wednesday = DateTime(2026, 12, 9, 13);
+
 void main() {
   testWidgets(
     'person picker and connected people save pending invitations and copy links',
@@ -53,7 +58,7 @@ void main() {
       addTearDown(
         () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
       );
-      await _launchCaregiver(tester, db, DateTime.now());
+      await _launchCaregiver(tester, db, _wednesday);
       await _tap(tester, 'Grandpa');
       // C1a: only Grandpa can be chosen; the others are shown faded.
       for (final label in [
@@ -146,7 +151,7 @@ void main() {
     'dashboard and history open location, event directions and Grandpa’s dialer',
     (tester) async {
       final db = InMemoryGranPalDatabase();
-      final now = DateTime.now();
+      final now = _wednesday;
       await db.initialize(referenceTime: now);
       final elder = (await db.getPeople()).singleWhere(
         (person) => person.id == 'grandpa',
@@ -245,7 +250,7 @@ void main() {
     'settings save explicitly, lock emergencies, and keep drafts local',
     (tester) async {
       final db = InMemoryGranPalDatabase();
-      await _launchCaregiver(tester, db, DateTime.now());
+      await _launchCaregiver(tester, db, _wednesday);
       await _tab(tester, 'More');
       await _tap(tester, 'Grandpa’s settings');
       expect(
@@ -623,7 +628,8 @@ void main() {
     testWidgets(
       'Updated ago refreshes each minute across C1, C2 and C5, and respects lifecycle',
       (tester) async {
-        var current = DateTime(2026, 12, 10, 14, 5);
+        // Just after the 12:31 demo fall, whose place was read at 12:29.
+        var current = DateTime(2026, 12, 10, 12, 33);
         final db = InMemoryGranPalDatabase();
         await tester.binding.setSurfaceSize(const Size(412, 917));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -649,14 +655,15 @@ void main() {
         await tester.pump(const Duration(minutes: 1));
         expect(find.text('Updated 4 min ago'), findsOneWidget);
 
-        // C5 Emergency alert updates automatically while open.
+        // C5 Emergency alert updates automatically while open. It shows the
+        // place saved with the fall (12:29), not Grandpa's live one (M4).
         await _tab(tester, 'Home');
         await _tap(tester, 'View alerts');
         await _tap(tester, 'Grandpa needs help');
-        expect(find.text('Updated 4 min ago'), findsOneWidget);
+        expect(find.text('Updated 6 min ago'), findsOneWidget);
         current = current.add(const Duration(minutes: 1));
         await tester.pump(const Duration(minutes: 1));
-        expect(find.text('Updated 5 min ago'), findsOneWidget);
+        expect(find.text('Updated 7 min ago'), findsOneWidget);
 
         // Pausing stops background ticks; resuming refreshes right away.
         for (final state in const [
@@ -668,7 +675,7 @@ void main() {
         }
         current = current.add(const Duration(minutes: 3));
         await tester.pump(const Duration(minutes: 3));
-        expect(find.text('Updated 5 min ago'), findsOneWidget);
+        expect(find.text('Updated 7 min ago'), findsOneWidget);
 
         for (final state in const [
           AppLifecycleState.hidden,
@@ -678,7 +685,7 @@ void main() {
           tester.binding.handleAppLifecycleStateChanged(state);
         }
         await tester.pump();
-        expect(find.text('Updated 8 min ago'), findsOneWidget);
+        expect(find.text('Updated 10 min ago'), findsOneWidget);
       },
     );
 

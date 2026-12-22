@@ -725,9 +725,9 @@ void main() {
 
         await _launchApp(tester, role: AppRole.elder);
         await _tap(tester, 'Open reminder');
-        await tester.ensureVisible(find.text('Listening…'));
+        await tester.ensureVisible(find.text('Tap to choose a reply'));
         await tester.pumpAndSettle();
-        await _tap(tester, 'Listening…');
+        await _tap(tester, 'Tap to choose a reply');
 
         final voiceDialog = find.byWidgetPredicate(
           (widget) => widget is GranPalVoiceReplyDialog,

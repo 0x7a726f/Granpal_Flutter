@@ -64,9 +64,12 @@ class _MedicationReminderScreenState extends State<MedicationReminderScreen>
   String? _errorText;
   ListeningBarState _listeningState = ListeningBarState.listening;
   Timer? _relistenTimer;
+  late final AppLifecycleListener _lifecycle;
+  bool _appPaused = false;
 
   bool get _canListen =>
       mounted &&
+      !_appPaused &&
       !_isSaving &&
       !_voiceDialogOpen &&
       !_coveredByPage &&
@@ -76,6 +79,11 @@ class _MedicationReminderScreenState extends State<MedicationReminderScreen>
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(
+      onPause: _onAppPaused,
+      onResume: _onAppResumed,
+    );
+    unawaited(_checkMicrophone());
     if (widget.voicePromptsEnabled) {
       unawaited(_speakThenListen());
     } else {
@@ -120,8 +128,27 @@ class _MedicationReminderScreenState extends State<MedicationReminderScreen>
     }
   }
 
+  /// Another app is in front: the microphone must not stay on. The spoken
+  /// reminder stops too, so GranPal does not hear itself after returning.
+  void _onAppPaused() {
+    _appPaused = true;
+    _relistenTimer?.cancel();
+    unawaited(SpeechRecognition.cancel(owner: this));
+    unawaited(TextToSpeech.stop(owner: this));
+  }
+
+  void _onAppResumed() {
+    if (!_appPaused) return;
+    _appPaused = false;
+    if (_canListen) {
+      _silentRetries = 0;
+      unawaited(_startSpeechListening());
+    }
+  }
+
   @override
   void dispose() {
+    _lifecycle.dispose();
     if (_subscribedToObserver) {
       granPalRouteObserver.unsubscribe(this);
     }
@@ -130,6 +157,13 @@ class _MedicationReminderScreenState extends State<MedicationReminderScreen>
     unawaited(TextToSpeech.stop(owner: this));
     unawaited(GranPalVibration.cancel(owner: this));
     super.dispose();
+  }
+
+  /// Without the microphone permission the bar never says "Listening…", not
+  /// even while the reminder is still being spoken.
+  Future<void> _checkMicrophone() async {
+    if (await SpeechRecognition.hasPermission() || !mounted) return;
+    setState(() => _listeningState = ListeningBarState.unavailable);
   }
 
   Future<void> _speakThenListen() async {
@@ -156,13 +190,15 @@ class _MedicationReminderScreenState extends State<MedicationReminderScreen>
   Future<void> _startSpeechListening({bool keepNotUnderstood = false}) async {
     _relistenTimer?.cancel();
     if (!mounted ||
+        _appPaused ||
         _isSaving ||
         _voiceDialogOpen ||
         _coveredByPage ||
         _fatalSpeechError) {
       return;
     }
-    if (!keepNotUnderstood && _listeningState != ListeningBarState.listening) {
+    if (!keepNotUnderstood &&
+        _listeningState == ListeningBarState.notUnderstood) {
       setState(() => _listeningState = ListeningBarState.listening);
     }
     final started = await SpeechRecognition.startListening(
@@ -171,9 +207,17 @@ class _MedicationReminderScreenState extends State<MedicationReminderScreen>
       onNoMatch: _onSpeechNotUnderstood,
       onError: _onSpeechError,
     );
-    if (started &&
-        (!mounted || _isSaving || _voiceDialogOpen || _coveredByPage)) {
-      unawaited(SpeechRecognition.cancel(owner: this));
+    if (!mounted ||
+        _appPaused ||
+        _isSaving ||
+        _voiceDialogOpen ||
+        _coveredByPage) {
+      if (started) unawaited(SpeechRecognition.cancel(owner: this));
+    } else if (!started) {
+      setState(() => _listeningState = ListeningBarState.unavailable);
+    } else if (!_fatalSpeechError &&
+        _listeningState == ListeningBarState.unavailable) {
+      setState(() => _listeningState = ListeningBarState.listening);
     }
   }
 
@@ -190,10 +234,12 @@ class _MedicationReminderScreenState extends State<MedicationReminderScreen>
     }
     final prediction = VoiceIntentClassifier.classifyMedicationReply(trimmed);
     switch (prediction.intent) {
-      case MedicationVoiceIntent.confirmTaken:
+      case MedicationVoiceIntent.confirmTaken
+          when VoiceIntentClassifier.isClearTaken(trimmed):
         unawaited(_save(widget.onConfirm));
       case MedicationVoiceIntent.snoozeLater:
         unawaited(_save(widget.onLater));
+      case MedicationVoiceIntent.confirmTaken:
       case MedicationVoiceIntent.unknown:
         _onSpeechNotUnderstood();
     }
@@ -213,10 +259,14 @@ class _MedicationReminderScreenState extends State<MedicationReminderScreen>
   }
 
   void _onSpeechError(String error) {
+    if (error != SpeechRecognition.permissionError) {
+      _onSpeechNotUnderstood();
+      return;
+    }
     if (!mounted || _isSaving || _voiceDialogOpen || _coveredByPage) return;
     _fatalSpeechError = true;
     _relistenTimer?.cancel();
-    setState(() => _listeningState = ListeningBarState.notUnderstood);
+    setState(() => _listeningState = ListeningBarState.unavailable);
   }
 
   Future<void> _openVoiceReply() async {

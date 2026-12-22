@@ -41,6 +41,13 @@ class UnavailableSpeechEngine implements SpeechEngine {
 }
 
 class UnavailableSpeechRecognitionEngine implements SpeechRecognitionEngine {
+  // Nothing to ask for, so no microphone question appears in other tests.
+  @override
+  Future<bool> hasPermission() async => true;
+
+  @override
+  Future<bool> requestPermission() async => true;
+
   @override
   Future<bool> startListening({
     required SpeechTranscriptCallback onResult,
@@ -166,10 +173,10 @@ class UnavailableBackgroundFallEngine implements BackgroundFallEngine {
       BackgroundLocationAccess.denied;
 
   @override
-  Future<bool> isIgnoringBatteryOptimizations() async => true;
+  Future<Set<String>> readAskedPermissions() async => {};
 
   @override
-  Future<bool> requestIgnoreBatteryOptimization() async => false;
+  Future<void> saveAskedPermissions(Set<String> names) async {}
 
   @override
   Future<void> sendCommand(Map<String, Object?> command) async {}

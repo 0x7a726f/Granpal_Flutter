@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:granpal/data/data.dart';
 import 'package:granpal/data/repositories/sqflite_granpal_database.dart';
@@ -59,6 +61,8 @@ class _FakeTtsEngine implements SpeechEngine {
 
 class _FakeSpeechRecognitionEngine implements SpeechRecognitionEngine {
   bool available = true;
+  bool permission = true;
+  int requestPermissionCount = 0;
   int startCount = 0;
   int cancelCount = 0;
   int stopCount = 0;
@@ -70,6 +74,15 @@ class _FakeSpeechRecognitionEngine implements SpeechRecognitionEngine {
   VoidCallback? _onDone;
 
   @override
+  Future<bool> hasPermission() async => permission;
+
+  @override
+  Future<bool> requestPermission() async {
+    requestPermissionCount++;
+    return permission;
+  }
+
+  @override
   Future<bool> startListening({
     required SpeechTranscriptCallback onResult,
     VoidCallback? onNoMatch,
@@ -79,7 +92,7 @@ class _FakeSpeechRecognitionEngine implements SpeechRecognitionEngine {
     Duration pauseFor = const Duration(seconds: 3),
   }) async {
     startCount++;
-    if (!available) return false;
+    if (!available || !permission) return false;
     isListening = true;
     _onResult = onResult;
     _onNoMatch = onNoMatch;
@@ -145,6 +158,45 @@ Future<GranPalRepository> _elderRepo({bool voicePrompts = true}) async {
   return repo;
 }
 
+/// Opens E3 above an empty home page, so that closing it can be checked.
+Future<void> _openVoiceAssistant(
+  WidgetTester tester,
+  GranPalRepository repo,
+) async {
+  final navKey = GlobalKey<NavigatorState>();
+  await tester.pumpWidget(
+    MaterialApp(
+      navigatorKey: navKey,
+      theme: GranPalTheme.light(),
+      home: const SizedBox(),
+    ),
+  );
+  unawaited(
+    navKey.currentState!.push<VoiceAssistantOutcome>(
+      MaterialPageRoute(
+        builder: (_) => VoiceAssistantScreen(
+          repository: repo,
+          onCallFamily: (_, _) async {},
+          processingDelay: Duration.zero,
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+void _pauseApp(WidgetTester tester) => const [
+  AppLifecycleState.inactive,
+  AppLifecycleState.hidden,
+  AppLifecycleState.paused,
+].forEach(tester.binding.handleAppLifecycleStateChanged);
+
+void _resumeApp(WidgetTester tester) => const [
+  AppLifecycleState.hidden,
+  AppLifecycleState.inactive,
+  AppLifecycleState.resumed,
+].forEach(tester.binding.handleAppLifecycleStateChanged);
+
 void main() {
   tearDown(() {
     useAndroidStandIns();
@@ -203,6 +255,94 @@ void main() {
         }
       },
     );
+
+    test('isClearOk accepts only plain OK words, and never a question', () {
+      for (final phrase in const [
+        "I don't think I'm okay",
+        'I don’t think I’m okay',
+        "I'm fine but my leg hurts",
+        "I'm ok but I hurt my arm",
+        "I'm okay no wait I need help",
+        'I aint fine',
+        'I am far from okay',
+        "don't send help",
+        "I'm okay I broke my hip",
+        "I'm fine I'm on the floor",
+        "I'm okay I hit my head",
+        "I am okay I'm injured",
+        "I'm okay I need someone",
+        'okay emergency',
+        "maybe I'm okay",
+        "I'm not fine",
+        'okay 112',
+        'okay βοήθεια',
+        'am I okay',
+        'GranPal, am I okay?',
+        '',
+      ]) {
+        expect(
+          VoiceIntentClassifier.isClearOk(phrase),
+          isFalse,
+          reason: phrase,
+        );
+      }
+      for (final phrase in const [
+        "I'm fine",
+        'I’m fine',
+        "I'm OK",
+        "I'm OK thank you",
+        "yes I'm okay thank you",
+        'okay',
+        'all good',
+        'I feel fine',
+        'it was a false alarm',
+      ]) {
+        expect(VoiceIntentClassifier.isClearOk(phrase), isTrue, reason: phrase);
+        expect(
+          VoiceIntentClassifier.classify(phrase).intent,
+          VoiceIntent.confirmOk,
+          reason: phrase,
+        );
+      }
+    });
+
+    test('isClearTaken blocks questions, plans and wrong doses', () {
+      for (final phrase in const [
+        'should I take it',
+        'did I take it',
+        'I took half',
+        'I took the wrong pill',
+        'Maria took it',
+        'I think I took it',
+        'I took two',
+        'I took it yesterday',
+        'I probably took it',
+        'nobody took it',
+      ]) {
+        expect(
+          VoiceIntentClassifier.isClearTaken(phrase),
+          isFalse,
+          reason: phrase,
+        );
+      }
+      for (final phrase in const [
+        'I took it',
+        "I've taken it",
+        "yes, I've taken my pill",
+        'done',
+      ]) {
+        expect(
+          VoiceIntentClassifier.isClearTaken(phrase),
+          isTrue,
+          reason: phrase,
+        );
+        expect(
+          VoiceIntentClassifier.classifyMedicationReply(phrase).intent,
+          MedicationVoiceIntent.confirmTaken,
+          reason: phrase,
+        );
+      }
+    });
 
     test('generalizes to unseen SOS, call family, and unrelated requests', () {
       for (final phrase in const [
@@ -752,6 +892,77 @@ void main() {
 
       expect(calledCaregiver?.name, 'Maria');
       expect(tts.spoken, contains('Calling Maria.'));
+      expect(find.text('Please repeat'), findsNothing);
+      expect(find.text('Tap or type a phrase'), findsOneWidget);
+
+      // The microphone stays off, or GranPal would hear "Calling Maria" and
+      // dial again. Grandpa restarts it with the button.
+      expect(stt.isListening, isFalse);
+      await tester.pump(const Duration(seconds: 3));
+      expect(stt.isListening, isFalse);
+      await tester.tap(find.text('Listen again'));
+      await tester.pump();
+      expect(stt.isListening, isTrue);
+    });
+
+    testWidgets('"I’m fine" closes E3, but a doubtful OK is not understood', (
+      tester,
+    ) async {
+      _setPhoneSize(tester);
+      final tts = _FakeTtsEngine();
+      final stt = _FakeSpeechRecognitionEngine();
+      TextToSpeech.engine = tts;
+      SpeechRecognition.engine = stt;
+      final repo = await _elderRepo();
+      await _openVoiceAssistant(tester, repo);
+
+      stt.emitResult("I'm fine but my leg hurts");
+      await tester.pumpAndSettle();
+      expect(find.text('How can I help?'), findsOneWidget);
+      expect(tts.spoken, isNot(contains('Glad you’re okay. Returning home.')));
+
+      await tester.pump(const Duration(milliseconds: 1300)); // Listens again.
+      stt.emitResult("I'm fine");
+      await tester.pumpAndSettle();
+      expect(find.text('How can I help?'), findsNothing);
+      expect(tts.spoken.last, 'Glad you’re okay. Returning home.');
+    });
+
+    testWidgets('"I’m fine" during an open SOS says that the SOS is open', (
+      tester,
+    ) async {
+      _setPhoneSize(tester);
+      final tts = _FakeTtsEngine();
+      final stt = _FakeSpeechRecognitionEngine();
+      TextToSpeech.engine = tts;
+      SpeechRecognition.engine = stt;
+      final repo = await _elderRepo();
+      await repo.triggerSos();
+      await _openVoiceAssistant(tester, repo);
+
+      stt.emitResult("I'm fine");
+      await tester.pumpAndSettle();
+      expect(find.text('How can I help?'), findsNothing);
+      expect(tts.spoken.last, startsWith('Your SOS is still open.'));
+      expect(repo.activeEmergencyAlert, isNotNull);
+    });
+
+    testWidgets('E3 stops listening while GranPal is not on screen', (
+      tester,
+    ) async {
+      _setPhoneSize(tester);
+      final stt = _FakeSpeechRecognitionEngine();
+      SpeechRecognition.engine = stt;
+      await _openVoiceAssistant(tester, await _elderRepo(voicePrompts: false));
+      expect(stt.isListening, isTrue);
+
+      _pauseApp(tester);
+      await tester.pump(const Duration(seconds: 3));
+      expect(stt.isListening, isFalse);
+
+      _resumeApp(tester);
+      await tester.pump();
+      expect(stt.isListening, isTrue);
     });
 
     testWidgets('respects C8 Voice prompts off and scales cleanly at 1.6x', (
@@ -787,6 +998,116 @@ void main() {
   });
 
   group('E2 and E4 listening bar speech wiring', () {
+    testWidgets('E2 keeps counting on a doubtful OK, and a call means help', (
+      tester,
+    ) async {
+      _setPhoneSize(tester);
+      final stt = _FakeSpeechRecognitionEngine();
+      SpeechRecognition.engine = stt;
+      FallResponse? result;
+      final navKey = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navKey,
+          theme: GranPalTheme.light(),
+          home: const SizedBox(),
+        ),
+      );
+      Future<void> openFallCheck() async {
+        result = null;
+        navKey.currentState!
+            .push<FallResponse>(
+              MaterialPageRoute(
+                builder: (_) => const FallCheckScreen(
+                  alertRecipients: 'Maria and Nikos',
+                  voicePromptsEnabled: false,
+                  vibrationEnabled: false,
+                ),
+              ),
+            )
+            .then((value) => result = value);
+        await tester.pumpAndSettle();
+      }
+
+      await openFallCheck();
+      for (final phrase in const [
+        "I'm fine but my leg hurts",
+        "I'm okay I broke my hip",
+        'okay 112',
+      ]) {
+        stt.emitResult(phrase);
+        await tester.pump();
+        expect(find.text('Are you okay?'), findsOneWidget, reason: phrase);
+        expect(find.text('Sorry, I didn’t catch that'), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 1300));
+      }
+      // One network problem does not end the voice answer either.
+      final startsBeforeError = stt.startCount;
+      stt.emitError('error_network');
+      await tester.pump(const Duration(milliseconds: 1300));
+      expect(stt.startCount, startsBeforeError + 1);
+      stt.emitResult("I'm OK thank you");
+      await tester.pumpAndSettle();
+      expect(result, FallResponse.okay);
+
+      await openFallCheck();
+      stt.emitResult('Call my daughter');
+      await tester.pumpAndSettle();
+      expect(result, FallResponse.help);
+    });
+
+    testWidgets('only E3 asks for the microphone, never E2 or E4', (
+      tester,
+    ) async {
+      _setPhoneSize(tester);
+      final stt = _FakeSpeechRecognitionEngine()..permission = false;
+      SpeechRecognition.engine = stt;
+      final repo = await _elderRepo(voicePrompts: false);
+      Future<void> show(Widget screen) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            key: UniqueKey(),
+            theme: GranPalTheme.light(),
+            home: screen,
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await show(
+        const FallCheckScreen(
+          alertRecipients: 'Maria and Nikos',
+          voicePromptsEnabled: false,
+          vibrationEnabled: false,
+        ),
+      );
+      await show(
+        MedicationReminderScreen(
+          medication: repo.medications[1],
+          voicePromptsEnabled: false,
+          vibrationEnabled: false,
+          onConfirm: () async {},
+          onLater: () async {},
+        ),
+      );
+      // Starting the recognizer is what makes Android ask.
+      expect(stt.startCount, 0);
+      expect(find.text('Listening…'), findsNothing);
+      expect(find.text('Tap to choose a reply'), findsOneWidget);
+
+      await show(
+        VoiceAssistantScreen(repository: repo, onCallFamily: (_, _) async {}),
+      );
+      expect(stt.startCount, 1);
+      expect(find.text('Listening…'), findsNothing);
+      expect(find.text('Tap or type a phrase'), findsOneWidget);
+
+      // The keyboard opens at once in the typing box.
+      await tester.tap(find.byTooltip('Type a phrase'));
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isTrue);
+    });
+
     testWidgets(
       'E2 shows "Sorry, I didn’t catch that" on unknown speech and resolves on "I\'m not fine" or "I\'m OK"',
       (tester) async {
@@ -892,6 +1213,27 @@ void main() {
         expect(confirmed, 0);
         expect(snoozed, 1);
 
+        // A question or a wrong dose must not be saved as taken.
+        await tester.tap(find.text('Open E4'));
+        await tester.pumpAndSettle();
+        stt.emitResult('I took the wrong pill');
+        await tester.pumpAndSettle();
+        expect(confirmed, 0);
+        expect(find.text('Sorry, I didn’t catch that'), findsOneWidget);
+
+        // The microphone is off while another app is in front.
+        await tester.pump(const Duration(milliseconds: 1300));
+        expect(stt.isListening, isTrue);
+        _pauseApp(tester);
+        await tester.pump();
+        expect(stt.isListening, isFalse);
+        _resumeApp(tester);
+        await tester.pump();
+        expect(stt.isListening, isTrue);
+        Navigator.of(tester.element(find.byType(MedicationReminderScreen)))
+            .pop();
+        await tester.pumpAndSettle();
+
         // Reopen and say "Yes I already swallowed my pill" -> confirms!
         await tester.tap(find.text('Open E4'));
         await tester.pumpAndSettle();
@@ -945,7 +1287,8 @@ void main() {
         expect(stt.startCount, 3);
         expect(find.text('Listening…'), findsOneWidget);
 
-        // Fatal error on E4 stops retries instead of looping endlessly.
+        // On E4 a passing problem uses the same limited retries; a missing
+        // microphone permission stops for good.
         final med = repo.medications[1];
         await tester.pumpWidget(
           MaterialApp(
@@ -965,8 +1308,11 @@ void main() {
         stt.emitError('error_network');
         await tester.pump();
         expect(find.text('Sorry, I didn’t catch that'), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 1300));
+        expect(stt.startCount, countBeforeError + 1);
+        stt.emitError(SpeechRecognition.permissionError);
         await tester.pump(const Duration(seconds: 5));
-        expect(stt.startCount, countBeforeError);
+        expect(stt.startCount, countBeforeError + 1);
       },
     );
 

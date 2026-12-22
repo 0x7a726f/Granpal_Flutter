@@ -25,6 +25,9 @@ class FlutterTtsSpeechEngine implements SpeechEngine {
   FlutterTts? _tts;
   String? _currentId;
 
+  /// Whether Android has begun speaking [_currentId].
+  bool _started = false;
+
   @override
   void Function(String id)? onDone;
 
@@ -32,9 +35,16 @@ class FlutterTtsSpeechEngine implements SpeechEngine {
     final existing = _tts;
     if (existing != null) return existing;
     final tts = FlutterTts();
+    tts.setStartHandler(() => _started = true);
     tts.setCompletionHandler(_finished);
     tts.setErrorHandler((_) => _finished());
-    tts.setCancelHandler(_finished);
+    // Android also reports "cancelled" for a sentence that GranPal itself has
+    // just stopped or replaced, and that report arrives when the next one is
+    // already waiting. Only a sentence that has started counts as cut off
+    // (for example by the screen reader), so its screen can start listening.
+    tts.setCancelHandler(() {
+      if (_started) _finished();
+    });
     // US English, or any English voice when the US voice is missing.
     if (await tts.setLanguage('en-US') != 1) {
       await tts.setLanguage('en');
@@ -46,6 +56,7 @@ class FlutterTtsSpeechEngine implements SpeechEngine {
   void _finished() {
     final id = _currentId;
     _currentId = null;
+    _started = false;
     if (id != null) onDone?.call(id);
   }
 
@@ -54,6 +65,7 @@ class FlutterTtsSpeechEngine implements SpeechEngine {
     if (kIsWeb) return false;
     final tts = await _ready();
     _currentId = id;
+    _started = false;
     // Without awaitSpeakCompletion, flutter_tts flushes the queue, so a new
     // prompt replaces the one in progress. It returns 1 when Android accepts.
     final accepted = await tts.speak(text) == 1;
@@ -65,6 +77,7 @@ class FlutterTtsSpeechEngine implements SpeechEngine {
   Future<void> stop() async {
     if (kIsWeb) return;
     _currentId = null;
+    _started = false;
     await (await _ready()).stop();
   }
 }
