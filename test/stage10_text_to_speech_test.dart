@@ -77,6 +77,46 @@ void main() {
   tearDown(TextToSpeech.resetForTest);
 
   group('TextToSpeech service wrapper (Stage 10)', () {
+    testWidgets(
+      'a late "cancelled" report never ends the next sentence, a real interruption does',
+      (tester) async {
+        const channel = MethodChannel('flutter_tts');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (_) async => 1);
+        final previous = TextToSpeech.engine;
+        TextToSpeech.engine = FlutterTtsSpeechEngine();
+        addTearDown(() {
+          messenger.setMockMethodCallHandler(channel, null);
+          TextToSpeech.engine = previous;
+        });
+        Future<void> fromAndroid(String event) =>
+            messenger.handlePlatformMessage(
+              'flutter_tts',
+              const StandardMethodCodec().encodeMethodCall(
+                MethodCall(event, true),
+              ),
+              (_) {},
+            );
+
+        var done = 0;
+        await TextToSpeech.speak('Send SOS to Maria and Nikos?');
+        await fromAndroid('speak.onStart');
+        await TextToSpeech.stop();
+        await TextToSpeech.speak(
+          'Okay, SOS cancelled.',
+          onComplete: () => done++,
+        );
+        await fromAndroid('speak.onCancel'); // Belongs to the first sentence.
+        expect(done, 0);
+
+        // The screen reader interrupts the sentence being spoken: listening
+        // must still start.
+        await fromAndroid('speak.onStart');
+        await fromAndroid('speak.onCancel');
+        expect(done, 1);
+      },
+    );
+
     test(
       'returns false and does not throw when no native handler exists',
       () async {
@@ -262,10 +302,7 @@ void main() {
 
         await _chooseDemoAction(tester, 'Trigger fall');
         expect(fake.speaks, hasLength(1));
-        expect(
-          fake.speaks.single.text,
-          FallCheckScreen.spokenPrompt('Maria and Nikos'),
-        );
+        expect(fake.speaks.single.text, FallCheckScreen.spokenPrompt);
         expect(fake.speaks.single.text, contains('Are you okay?'));
 
         await _tap(tester, 'I’m OK');

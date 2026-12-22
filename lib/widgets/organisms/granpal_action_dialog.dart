@@ -89,7 +89,7 @@ class GranPalVoiceReplyDialog<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     return GranPalActionDialog<T>(
       title: 'Voice response',
-      message: 'Choose the phrase to simulate your reply.',
+      message: 'Choose your reply.',
       choices: choices,
       elderSized: true,
     );

@@ -45,7 +45,13 @@ enum NotificationTapAction {
   caregiverAlerts,
 
   /// Opens C3 Medications tab and the C3a reminder suggestion dialog.
-  caregiverSuggestion,
+  caregiverSuggestion;
+
+  /// Whether the tap answers or opens a background fall check.
+  bool get isFallCheck =>
+      this == elderFallCheck ||
+      this == elderFallCheckOk ||
+      this == elderFallCheckHelp;
 }
 
 /// Action button IDs on the background fall safety-check notification banner.

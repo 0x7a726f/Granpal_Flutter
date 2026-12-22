@@ -2,8 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../theme/theme.dart';
 
-/// States of the E3 Voice Indicator (Figma 49:863).
-enum VoiceIndicatorState { listening, processing, notUnderstood }
+/// States of the E3 Voice Indicator (Figma 49:863). Unavailable is ours, for
+/// when GranPal is not listening: no microphone, or after a family call.
+enum VoiceIndicatorState { listening, processing, notUnderstood, unavailable }
 
 /// Voice Indicator (Figma molecule 49:863): non-interactive 170 dp circular
 /// status indicator showing a 56 dp mic icon and a Caption status label.
@@ -19,6 +20,7 @@ class GranPalVoiceIndicator extends StatelessWidget {
     VoiceIndicatorState.listening => 'Listening…',
     VoiceIndicatorState.processing => 'Processing…',
     VoiceIndicatorState.notUnderstood => 'Please repeat',
+    VoiceIndicatorState.unavailable => 'Tap or type a phrase',
   };
 
   @override

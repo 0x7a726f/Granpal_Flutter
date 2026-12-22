@@ -259,6 +259,95 @@ void main() {
         expect(vitaminD().suggestionOutcomeNote, isNull);
       },
     );
+
+    test('C10 day headings never repeat for two different days', () {
+      // Wednesday 16 Dec 2026.
+      final now = DateTime(2026, 12, 16, 22);
+      String heading(DateTime when) => AlertEvent(
+        id: 'a',
+        elderId: 'grandpa',
+        type: AlertType.sosSent,
+        tone: AlertTone.danger,
+        title: 'Grandpa needs help',
+        subtitle: '',
+        timestamp: when,
+        isActive: false,
+      ).daySectionLabel(referenceTime: now);
+
+      expect(heading(DateTime(2026, 12, 16, 9)), 'TODAY');
+      expect(heading(DateTime(2026, 12, 15, 23)), 'YESTERDAY');
+      // Within the past week: the weekday, as in Figma.
+      expect(heading(DateTime(2026, 12, 14, 10)), 'MONDAY');
+      expect(heading(DateTime(2026, 12, 10, 10)), 'THURSDAY');
+      // A week or more ago: the weekday and the date.
+      expect(heading(DateTime(2026, 12, 9, 10)), 'WEDNESDAY 9 DEC');
+      expect(heading(DateTime(2026, 12, 7, 10)), 'MONDAY 7 DEC');
+      expect(heading(DateTime(2025, 12, 29, 10)), 'MONDAY 29 DEC 2025');
+    });
+
+    test(
+      'the demo fall keeps the place read with it, not the live one (M4)',
+      () {
+        LocationSnapshot fallPlace(DateTime now) =>
+            GranPalSeedData.build(referenceTime: now).alerts
+                .singleWhere((a) => a.id == 'alert_today_fall')
+                .location!;
+
+        // Right after the 12:31 fall, as in Figma C5 (243:1081).
+        final justAfter = DateTime(2026, 12, 9, 12, 31);
+        expect(
+          fallPlace(justAfter).relativeUpdatedLabel(referenceTime: justAfter),
+          'Updated 2 min ago',
+        );
+        // Opened at 17:31, the fall's place is 5 hours old; Grandpa's live
+        // place on C1 is still 2 minutes old.
+        final evening = DateTime(2026, 12, 9, 17, 31);
+        expect(fallPlace(evening).updatedAt, DateTime(2026, 12, 9, 12, 29));
+        expect(
+          fallPlace(evening).relativeUpdatedLabel(referenceTime: evening),
+          'Updated 5 hr ago',
+        );
+        final grandpa = GranPalSeedData.build(referenceTime: evening).people
+            .singleWhere((p) => p.id == 'grandpa');
+        expect(
+          grandpa.lastKnownLocation!.relativeUpdatedLabel(
+            referenceTime: evening,
+          ),
+          'Updated 2 min ago',
+        );
+        // Before 12:31 the demo fall happens "now", so its place is 2 minutes
+        // old, never in the future.
+        final morning = DateTime(2026, 12, 9, 9);
+        expect(fallPlace(morning).updatedAt, DateTime(2026, 12, 9, 8, 58));
+      },
+    );
+
+    test(
+      'an evening first launch or demo reset makes the C10 missed alert',
+      () async {
+        final repo = GranPalRepository(
+          InMemoryGranPalDatabase(),
+          clock: () => DateTime(2026, 12, 9, 19, 45),
+        );
+        addTearDown(repo.dispose);
+
+        void expectVitaminDMissedAlert() {
+          final vitaminD = repo.medications.singleWhere(
+            (m) => m.id == 'med_vitamin_d',
+          );
+          expect(vitaminD.todayStatus, MedicationStatus.missed);
+          final alert = repo.activeElderAlerts.singleWhere(
+            (a) => a.id == 'alert_missed_med_vitamin_d_20261209',
+          );
+          expect(alert.timestamp, DateTime(2026, 12, 9, 15));
+        }
+
+        await repo.initialize();
+        expectVitaminDMissedAlert();
+        await repo.resetDemoData();
+        expectVitaminDMissedAlert();
+      },
+    );
   });
 
   group('F14 answer lasts one day (review fix B2, B3)', () {

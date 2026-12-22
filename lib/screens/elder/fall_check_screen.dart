@@ -31,10 +31,10 @@ class FallCheckScreen extends StatefulWidget {
   });
 
   /// Spoken safety check prompt used when C8 **Voice prompts** is enabled.
-  static String spokenPrompt(String? alertRecipients) => alertRecipients == null
-      ? 'Possible fall detected. Are you okay? Say I’m OK or Help.'
-      : 'Possible fall detected. Are you okay? Say I’m OK or Help. '
-            'If you do not answer, we will alert $alertRecipients.';
+  /// Kept to about 4 seconds, because GranPal listens only after it ends; who
+  /// is alerted is written on the screen.
+  static const String spokenPrompt =
+      'Possible fall. Are you okay? Say I’m OK, or Help.';
 
   /// Who is alerted when time runs out, e.g. "Maria and Nikos".
   final String? alertRecipients;
@@ -84,6 +84,7 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
     );
     _secondsRemaining = _totalSeconds;
 
+    unawaited(_checkMicrophone());
     if (widget.playInitialAlerts) {
       if (widget.voicePromptsEnabled) {
         unawaited(_speakThenListen());
@@ -142,9 +143,16 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
     super.dispose();
   }
 
+  /// Without the microphone permission the bar never says "Listening…", not
+  /// even while the question is still being spoken.
+  Future<void> _checkMicrophone() async {
+    if (await SpeechRecognition.hasPermission() || !mounted) return;
+    setState(() => _listeningState = ListeningBarState.unavailable);
+  }
+
   Future<void> _speakThenListen() async {
     final spoken = await TextToSpeech.speak(
-      FallCheckScreen.spokenPrompt(widget.alertRecipients),
+      FallCheckScreen.spokenPrompt,
       owner: this,
       onComplete: () {
         if (mounted && !_finished) unawaited(_startSpeechListening());
@@ -160,10 +168,11 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
     if (!mounted || _finished || _voiceReply != null || _fatalSpeechError) {
       return;
     }
-    if (!keepNotUnderstood && _listeningState != ListeningBarState.listening) {
+    if (!keepNotUnderstood &&
+        _listeningState == ListeningBarState.notUnderstood) {
       setState(() => _listeningState = ListeningBarState.listening);
     }
-    await SpeechRecognition.startListening(
+    final started = await SpeechRecognition.startListening(
       owner: this,
       listenFor: Duration(seconds: _secondsRemaining),
       pauseFor: const Duration(seconds: 2),
@@ -171,6 +180,13 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
       onNoMatch: _onSpeechNotUnderstood,
       onError: _onSpeechError,
     );
+    if (!mounted || _finished || _voiceReply != null) return;
+    if (!started) {
+      setState(() => _listeningState = ListeningBarState.unavailable);
+    } else if (!_fatalSpeechError &&
+        _listeningState == ListeningBarState.unavailable) {
+      setState(() => _listeningState = ListeningBarState.listening);
+    }
   }
 
   void _onSpeechResult(String words, {required bool isFinal}) {
@@ -191,11 +207,13 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
     }
     final prediction = VoiceIntentClassifier.classify(trimmed);
     switch (prediction.intent) {
-      case VoiceIntent.confirmOk:
+      case VoiceIntent.confirmOk when VoiceIntentClassifier.isClearOk(trimmed):
         _finish(FallResponse.okay);
       case VoiceIntent.sendSos:
-        _finish(FallResponse.help);
+      // After a fall, "call my daughter" is a request for help.
       case VoiceIntent.callFamily:
+        _finish(FallResponse.help);
+      case VoiceIntent.confirmOk:
       case VoiceIntent.unknown:
         _onSpeechNotUnderstood();
     }
@@ -219,10 +237,14 @@ class _FallCheckScreenState extends State<FallCheckScreen> {
   }
 
   void _onSpeechError(String error) {
+    if (error != SpeechRecognition.permissionError) {
+      _onSpeechNotUnderstood();
+      return;
+    }
     if (!mounted || _finished || _voiceReply != null) return;
     _fatalSpeechError = true;
     _relistenTimer?.cancel();
-    setState(() => _listeningState = ListeningBarState.notUnderstood);
+    setState(() => _listeningState = ListeningBarState.unavailable);
   }
 
   void _finish(FallResponse response) {

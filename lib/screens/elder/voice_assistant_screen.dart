@@ -69,6 +69,8 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
   int _actionSeq = 0;
   int _silentRetries = 0;
   Timer? _relistenTimer;
+  late final AppLifecycleListener _lifecycle;
+  bool _appPaused = false;
 
   bool get _voicePromptsEnabled =>
       widget.repository.settings.voicePromptsEnabled;
@@ -83,7 +85,37 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(
+      onPause: _onAppPaused,
+      onResume: _onAppResumed,
+    );
     unawaited(_beginSession());
+  }
+
+  /// Whether E3 listens by itself after returning to it. While "Listen again"
+  /// is shown (for example after a call), Grandpa decides when to speak.
+  bool get _resumesListening =>
+      _isCurrentRoute && !_busy && !_micUnavailable && !_canRetryListen;
+
+  /// Another app is in front (for example the phone call): the microphone
+  /// must not stay on.
+  void _onAppPaused() {
+    _appPaused = true;
+    _relistenTimer?.cancel();
+    unawaited(SpeechRecognition.cancel(owner: this));
+    if (_resumesListening) {
+      // Stop the greeting too, or GranPal would hear itself after returning.
+      unawaited(TextToSpeech.stop(owner: this));
+    }
+  }
+
+  void _onAppResumed() {
+    if (!_appPaused) return;
+    _appPaused = false;
+    if (_resumesListening) {
+      _silentRetries = 0;
+      unawaited(_startListening());
+    }
   }
 
   @override
@@ -128,6 +160,7 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     if (_subscribedToObserver) {
       granPalRouteObserver.unsubscribe(this);
     }
@@ -156,7 +189,7 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
 
   Future<void> _startListening({bool keepNotUnderstood = false}) async {
     _relistenTimer?.cancel();
-    if (!mounted || _coveredByPage || _busy) return;
+    if (!mounted || _appPaused || _coveredByPage || _busy) return;
     if (!keepNotUnderstood) {
       setState(() {
         _indicatorState = VoiceIndicatorState.listening;
@@ -166,11 +199,12 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
 
     final started = await SpeechRecognition.startListening(
       owner: this,
+      askPermission: true,
       onResult: _onSpeechResult,
       onNoMatch: _onSpeechNoMatch,
       onError: _onSpeechError,
     );
-    if (!mounted || _coveredByPage || _busy) {
+    if (!mounted || _appPaused || _coveredByPage || _busy) {
       if (started) unawaited(SpeechRecognition.cancel(owner: this));
       return;
     }
@@ -202,13 +236,19 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
     unawaited(_processPhrase(trimmed));
   }
 
-  void _onSpeechNoMatch() {
+  void _onSpeechNoMatch() => _retryListening(
+    'Didn’t catch that. Speak again, tap a phrase, or use the buttons below.',
+  );
+
+  /// Shows [message] and listens again; after a few silent tries it stops and
+  /// offers "Listen again".
+  void _retryListening(String message) {
     if (!_isCurrentRoute || _busy) return;
     _silentRetries++;
     final capped = _silentRetries >= _maxSilentRetries;
     setState(() {
       _indicatorState = VoiceIndicatorState.notUnderstood;
-      _statusMessage = 'Didn’t catch that. Speak again, tap a phrase, or use the buttons below.';
+      _statusMessage = message;
       _canRetryListen = capped;
     });
     if (!capped) {
@@ -217,17 +257,18 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
   }
 
   void _onSpeechError(String error) {
+    if (error != SpeechRecognition.permissionError) {
+      _retryListening(
+        'I can’t listen right now. Tap a phrase, type, or use the buttons below.',
+      );
+      return;
+    }
     if (!_isCurrentRoute || _busy) return;
-    final permissionDenied = error == 'error_permission';
     setState(() {
-      _micUnavailable = permissionDenied;
-      _indicatorState = permissionDenied
-          ? VoiceIndicatorState.listening
-          : VoiceIndicatorState.notUnderstood;
-      _canRetryListen = !permissionDenied;
-      _statusMessage = permissionDenied
-          ? 'Microphone permission is off — tap a phrase, type, or use the buttons below.'
-          : 'Speech recognition is unavailable right now. Tap a phrase, type, or use the buttons below.';
+      _micUnavailable = true;
+      _indicatorState = VoiceIndicatorState.listening;
+      _canRetryListen = false;
+      _statusMessage = 'Microphone permission is off — tap a phrase, type, or use the buttons below.';
     });
   }
 
@@ -268,12 +309,22 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
         await _confirmAndSendSos(seq: seq);
       case VoiceIntent.callFamily:
         await _executeCallFamily(seq: seq);
-      case VoiceIntent.confirmOk:
+      case VoiceIntent.confirmOk when VoiceIntentClassifier.isClearOk(trimmed):
         if (_voicePromptsEnabled) {
+          // "I'm fine" does not cancel an open SOS: E1 has View active SOS,
+          // where Grandpa confirms the cancellation.
+          final sosOpen = widget.repository.activeEmergencyAlert != null;
           // owner: null so dispose() does not cut off the closing reply.
-          unawaited(TextToSpeech.speak('Glad you’re okay. Returning home.'));
+          unawaited(
+            TextToSpeech.speak(
+              sosOpen
+                  ? 'Your SOS is still open. To cancel it, tap View active SOS.'
+                  : 'Glad you’re okay. Returning home.',
+            ),
+          );
         }
         Navigator.of(context).pop(VoiceAssistantOutcome.confirmOk);
+      case VoiceIntent.confirmOk:
       case VoiceIntent.unknown:
         setState(() {
           _busy = false;
@@ -409,7 +460,10 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
       if (mounted && activeSeq == _actionSeq) {
         setState(() {
           _busy = false;
-          _indicatorState = VoiceIndicatorState.listening;
+          // No listening during the call: GranPal would hear itself say
+          // "Calling Maria" and dial again. "Listen again" restarts it.
+          _indicatorState = VoiceIndicatorState.unavailable;
+          _canRetryListen = !_micUnavailable;
           _statusMessage = _micUnavailable
               ? (callSucceeded
                     ? 'Calling ${caregiver.name}. $_micUnavailableHint'
@@ -417,9 +471,6 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
               : (callSucceeded ? 'Calling ${caregiver.name}.' : _statusMessage);
         });
       }
-    }
-    if (_isCurrentRoute && activeSeq == _actionSeq && !_micUnavailable) {
-      await _startListening();
     }
   }
 
@@ -499,7 +550,15 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
                   ),
                 ),
                 const SizedBox(height: GranPalSpacing.space16),
-                Center(child: GranPalVoiceIndicator(state: _indicatorState)),
+                Center(
+                  child: GranPalVoiceIndicator(
+                    state:
+                        _micUnavailable &&
+                            _indicatorState == VoiceIndicatorState.listening
+                        ? VoiceIndicatorState.unavailable
+                        : _indicatorState,
+                  ),
+                ),
                 if (_heardPhrase != null) ...[
                   const SizedBox(height: GranPalSpacing.space12),
                   Text(
@@ -592,7 +651,7 @@ class _TypePhraseDialogState extends State<_TypePhraseDialog> {
   void _submit() {
     final text = _controller.text.trim();
     if (text.isEmpty) {
-      setState(() => _errorText = 'Enter a phrase to try.');
+      setState(() => _errorText = 'Write a phrase first.');
       return;
     }
     Navigator.of(context).pop(text);
@@ -624,7 +683,7 @@ class _TypePhraseDialogState extends State<_TypePhraseDialog> {
               ),
               const SizedBox(height: GranPalSpacing.space8),
               Text(
-                'Try any phrase — the bundled classifier will pick the action.',
+                'Write what you would say, and GranPal will do it.',
                 style: GranPalTextStyles.bodyDefault.copyWith(
                   color: GranPalColors.textSecondary,
                 ),
@@ -634,6 +693,7 @@ class _TypePhraseDialogState extends State<_TypePhraseDialog> {
                 label: 'Phrase',
                 hint: 'e.g. Call my daughter',
                 controller: _controller,
+                autofocus: true,
                 errorText: _errorText,
                 textInputAction: TextInputAction.send,
                 onChanged: (_) {

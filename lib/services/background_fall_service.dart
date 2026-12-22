@@ -2,11 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart' show Locale, WidgetsFlutterBinding;
+import 'package:flutter/widgets.dart' show WidgetsFlutterBinding;
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart'
     show NotificationResponse;
-import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
@@ -58,8 +57,17 @@ abstract final class _BackgroundFallKeys {
   static const resolvedFallId = 'granpal_resolved_fall_id';
   static const pendingSosAlertId = 'granpal_pending_sos_alert_id';
   static const notifiedEmergencyAlertId = 'granpal_notified_emergency_alert_id';
+
+  /// Whether GranPal is open on screen. Not part of [all]: stopping the
+  /// service or resetting the demo does not close the app, and a service that
+  /// believes the app is closed would not open E2 for a real fall.
   static const uiResumed = 'granpal_ui_resumed';
 
+  /// Permissions GranPal has already asked for. Not part of [all]: only Reset
+  /// demo data forgets them.
+  static const askedPermissions = 'granpal_asked_permissions';
+
+  /// Everything about falls, cleared when the service stops.
   static const all = [
     activeFallId,
     activeFallDeadlineMs,
@@ -67,7 +75,6 @@ abstract final class _BackgroundFallKeys {
     resolvedFallId,
     pendingSosAlertId,
     notifiedEmergencyAlertId,
-    uiResumed,
   ];
 }
 
@@ -131,7 +138,10 @@ class BackgroundFallCountdownController {
   final void Function(String alertId)? onSosSent;
   final DateTime Function() _clock;
 
+  static const wakeScreenDelay = Duration(seconds: 1);
+
   Timer? _timer;
+  Timer? _wakeTimer;
   String? _activeFallId;
   int _sessionSerial = 0;
   int _secondsRemaining = 0;
@@ -196,16 +206,14 @@ class BackgroundFallCountdownController {
         return;
       }
 
-      // Wake the screen afterwards as a fallback when full-screen launch is
-      // unavailable or turned off in Settings.
-      onWakeScreen?.call();
+      // Light the screen a moment later, in case Android did not open E2 (for
+      // example full-screen alerts are off in Settings). Doing it at once
+      // makes Android think the phone is in use: it then shows only a banner.
+      _wakeTimer = Timer(wakeScreenDelay, () => onWakeScreen?.call());
 
       if (repo.settings.voicePromptsEnabled) {
         unawaited(
-          TextToSpeech.speak(
-            FallCheckScreen.spokenPrompt(_alertRecipients),
-            owner: this,
-          ),
+          TextToSpeech.speak(FallCheckScreen.spokenPrompt, owner: this),
         );
       }
       if (_vibrationEnabled) {
@@ -378,6 +386,8 @@ class BackgroundFallCountdownController {
   void _stopLocalAlerts() {
     _timer?.cancel();
     _timer = null;
+    _wakeTimer?.cancel();
+    _wakeTimer = null;
     _activeFallId = null;
     _secondsRemaining = 0;
     _deadlineEpochMs = 0;
@@ -407,7 +417,6 @@ class GranPalFallTaskHandler extends TaskHandler {
   GranPalRepository? _repository;
   StreamSubscription<AccelerometerEvent>? _accelSub;
   StreamSubscription<Position>? _locationSub;
-  Geocoding? _geocoding;
   int? _lastSentSampleMs;
   (double, double)? _lastSavedCoords;
   int _fallSerial = 0;
@@ -422,12 +431,11 @@ class GranPalFallTaskHandler extends TaskHandler {
       await existing.reload();
       return existing;
     }
-    final db = SqfliteGranPalDatabase(singleInstance: false);
+    // Kept even if the first try fails, so the next one reuses it.
+    final db = _db ??= SqfliteGranPalDatabase(singleInstance: false);
     final repo = GranPalRepository(db);
-    await repo.initialize();
-    _db = db;
-    _repository = repo;
-    return repo;
+    await repo.initialize(checkMissedDoses: false);
+    return _repository = repo;
   }
 
   Future<ElderLocationFix?> _fetchFreshBackgroundLocation() async {
@@ -452,7 +460,10 @@ class GranPalFallTaskHandler extends TaskHandler {
                   return last;
                 }),
           );
-      final label = await _reverseGeocode(pos.latitude, pos.longitude);
+      final label = await PackageLocationEngine.placeLabel(
+        pos.latitude,
+        pos.longitude,
+      );
       return ElderLocationFix(
         latitude: pos.latitude,
         longitude: pos.longitude,
@@ -465,16 +476,6 @@ class GranPalFallTaskHandler extends TaskHandler {
       );
     } catch (_) {
       return null;
-    }
-  }
-
-  Future<String> _reverseGeocode(double lat, double lon) async {
-    try {
-      final geocoding = _geocoding ??= Geocoding(locale: const Locale('en'));
-      final places = await geocoding.placemarkFromCoordinates(lat, lon);
-      return PackageLocationEngine.formatPlacemark(places.firstOrNull) ?? '';
-    } catch (_) {
-      return '';
     }
   }
 
@@ -611,7 +612,10 @@ class GranPalFallTaskHandler extends TaskHandler {
     try {
       final repo = await _openRepository();
       if (!repo.activeElder.isLocationSharingEnabled) return;
-      final label = await _reverseGeocode(pos.latitude, pos.longitude);
+      final label = await PackageLocationEngine.placeLabel(
+        pos.latitude,
+        pos.longitude,
+      );
       await repo.updateActiveElderLocation(
         LocationSnapshot(
           label: label.isEmpty
@@ -736,11 +740,11 @@ abstract class BackgroundFallEngine {
   /// and awaits Grandpa's return from Settings.
   Future<BackgroundLocationAccess> requestAlwaysLocation();
 
-  /// Returns whether GranPal is excluded from Android battery optimisations.
-  Future<bool> isIgnoringBatteryOptimizations();
+  /// Names of the permissions GranPal has already asked for.
+  Future<Set<String>> readAskedPermissions();
 
-  /// Requests Android to exclude GranPal from battery optimisations.
-  Future<bool> requestIgnoreBatteryOptimization();
+  /// Remembers [names] as asked, also after the app is closed.
+  Future<void> saveAskedPermissions(Set<String> names);
 
   /// Sends a command map to the running service isolate.
   Future<void> sendCommand(Map<String, Object?> command);
@@ -869,6 +873,8 @@ class ForegroundTaskBackgroundFallEngine implements BackgroundFallEngine {
   @override
   Future<bool> start() async {
     if (!isSupported) return false;
+    // Grandpa's role: the fall check must be readable over the lock screen.
+    FlutterForegroundTask.setOnLockScreenVisibility(true);
     const icon = NotificationIcon(
       metaDataName: _notificationIconMetaData,
       backgroundColor: GranPalColors.actionPrimary,
@@ -904,6 +910,8 @@ class ForegroundTaskBackgroundFallEngine implements BackgroundFallEngine {
   @override
   Future<void> stop() async {
     if (!isSupported) return;
+    // Maria's screens and S0 stay behind the phone's lock.
+    FlutterForegroundTask.setOnLockScreenVisibility(false);
     if (await FlutterForegroundTask.isRunningService) {
       await FlutterForegroundTask.stopService();
     }
@@ -941,15 +949,21 @@ class ForegroundTaskBackgroundFallEngine implements BackgroundFallEngine {
   }
 
   @override
-  Future<bool> isIgnoringBatteryOptimizations() async {
-    if (!isSupported) return true;
-    return FlutterForegroundTask.isIgnoringBatteryOptimizations;
+  Future<Set<String>> readAskedPermissions() async {
+    if (!isSupported) return {};
+    final saved = await FlutterForegroundTask.getData<String>(
+      key: _BackgroundFallKeys.askedPermissions,
+    );
+    return {...?saved?.split(',')};
   }
 
   @override
-  Future<bool> requestIgnoreBatteryOptimization() async {
-    if (!isSupported) return false;
-    return FlutterForegroundTask.requestIgnoreBatteryOptimization();
+  Future<void> saveAskedPermissions(Set<String> names) async {
+    if (!isSupported) return;
+    await FlutterForegroundTask.saveData(
+      key: _BackgroundFallKeys.askedPermissions,
+      value: names.join(','),
+    );
   }
 
   @override
@@ -1140,19 +1154,21 @@ abstract final class BackgroundFallService {
     }
   }
 
-  static Future<bool> isIgnoringBatteryOptimizations() async {
+  /// Permissions GranPal has already asked for, so that a refusal is not
+  /// questioned again on the next start.
+  static Future<Set<String>> readAskedPermissions() async {
     try {
-      return await engine.isIgnoringBatteryOptimizations();
+      return await engine.readAskedPermissions();
     } on Exception {
-      return true;
+      return {};
     }
   }
 
-  static Future<bool> requestIgnoreBatteryOptimization() async {
+  static Future<void> saveAskedPermissions(Set<String> names) async {
     try {
-      return await engine.requestIgnoreBatteryOptimization();
+      await engine.saveAskedPermissions(names);
     } on Exception {
-      return false;
+      // Best-effort: a question may then appear once more.
     }
   }
 
@@ -1196,7 +1212,7 @@ abstract final class BackgroundFallService {
       if (!await claimFallResolution(fallId)) return;
       db = SqfliteGranPalDatabase(singleInstance: false);
       repo = GranPalRepository(db);
-      await repo.initialize();
+      await repo.initialize(checkMissedDoses: false);
       await repo.recordFallCheckOk(alertId: backgroundFallOkAlertId(fallId));
     } on Exception {
       // Best-effort background resolution.

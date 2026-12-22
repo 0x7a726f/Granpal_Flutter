@@ -195,7 +195,10 @@ class AlertEvent {
   /// Header line in C10 history cards (e.g. `"12:31 · Possible fall"`).
   String get historyHeader => '$formattedTime · ${type.historyLabel}';
 
-  /// Day group heading in C10 (`TODAY`, `YESTERDAY`, or weekday name).
+  /// Day group heading in C10: `TODAY`, `YESTERDAY`, or the weekday name
+  /// within the past week, as in Figma (243:1065). Older days add the date
+  /// (`MONDAY 7 DEC`), so two Mondays never get the same heading; another
+  /// year adds the year too.
   String daySectionLabel({DateTime? referenceTime}) {
     final now = (referenceTime ?? DateTime.now()).toLocal();
     final event = timestamp.toLocal();
@@ -213,7 +216,24 @@ class AlertEvent {
       'SATURDAY',
       'SUNDAY',
     ];
-    return weekdays[event.weekday - 1];
+    final weekday = weekdays[event.weekday - 1];
+    if (dayDiff > 1 && dayDiff < 7) return weekday;
+    const months = [
+      'JAN',
+      'FEB',
+      'MAR',
+      'APR',
+      'MAY',
+      'JUN',
+      'JUL',
+      'AUG',
+      'SEP',
+      'OCT',
+      'NOV',
+      'DEC',
+    ];
+    final date = '$weekday ${event.day} ${months[event.month - 1]}';
+    return event.year == now.year ? date : '$date ${event.year}';
   }
 
   AlertEvent copyWith({

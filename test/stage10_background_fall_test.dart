@@ -2,15 +2,25 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart'
     show
         AndroidNotificationAction,
         DidReceiveBackgroundNotificationResponseCallback;
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:granpal/data/data.dart';
 import 'package:granpal/main.dart';
+import 'package:granpal/screens/elder/fall_check_screen.dart';
 import 'package:granpal/services/background_fall_service.dart';
 import 'package:granpal/services/elder_location_service.dart';
 import 'package:granpal/services/fall_detector.dart';
 import 'package:granpal/services/granpal_notifications.dart';
+import 'package:granpal/services/speech_recognition.dart';
 import 'package:granpal/services/text_to_speech.dart';
 import 'package:granpal/services/vibration.dart';
+import 'package:material_ui/material_ui.dart';
+// Used by flutter_foreground_task to save its values; only this test needs it.
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/android_stand_ins.dart';
 
 class _ShownItem {
   const _ShownItem({
@@ -145,14 +155,12 @@ class _FakeNotifications implements NotificationEngine {
 class _FakeBackgroundFallEngine implements BackgroundFallEngine {
   _FakeBackgroundFallEngine({
     this.locationAccess = BackgroundLocationAccess.always,
-    this.ignoringBattery = true,
     this.startSucceeds = true,
     this.activeFallCheck,
     this.pendingSosAlertId,
   });
 
   BackgroundLocationAccess locationAccess;
-  bool ignoringBattery;
   bool startSucceeds;
   PendingBackgroundFallCheck? activeFallCheck;
   String? pendingSosAlertId;
@@ -162,7 +170,9 @@ class _FakeBackgroundFallEngine implements BackgroundFallEngine {
   int stopCount = 0;
   int clearAllStateCount = 0;
   int requestAlwaysLocationCount = 0;
-  int requestBatteryCount = 0;
+
+  /// Survives [stop] and [clearAllState], like on the phone.
+  Set<String> askedPermissions = {};
   bool running = false;
   bool? lastUiResumed;
   final List<Map<String, Object?>> commands = [];
@@ -225,14 +235,11 @@ class _FakeBackgroundFallEngine implements BackgroundFallEngine {
   }
 
   @override
-  Future<bool> isIgnoringBatteryOptimizations() async => ignoringBattery;
+  Future<Set<String>> readAskedPermissions() async => {...askedPermissions};
 
   @override
-  Future<bool> requestIgnoreBatteryOptimization() async {
-    requestBatteryCount++;
-    ignoringBattery = true;
-    return true;
-  }
+  Future<void> saveAskedPermissions(Set<String> names) async =>
+      askedPermissions = {...names};
 
   @override
   Future<void> sendCommand(Map<String, Object?> command) async {
@@ -383,7 +390,55 @@ Future<void> _chooseDemoAction(WidgetTester tester, String label) async {
   await _tap(tester, label);
 }
 
+/// A microphone that Grandpa has not allowed yet.
+class _FakeMicrophone extends UnavailableSpeechRecognitionEngine {
+  int requestCount = 0;
+
+  @override
+  Future<bool> hasPermission() async => false;
+
+  @override
+  Future<bool> requestPermission() async {
+    requestCount++;
+    return false;
+  }
+}
+
 void main() {
+  group('Saved state on Android', () {
+    test(
+      'stopping the service keeps "GranPal is open" and the asked permissions',
+      () async {
+        TestWidgetsFlutterBinding.ensureInitialized();
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        SharedPreferences.setMockInitialValues({});
+        const channel = MethodChannel('flutter_foreground_task/methods');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(
+          channel,
+          (call) async => call.method == 'isRunningService' ? false : null,
+        );
+        addTearDown(() {
+          debugDefaultTargetPlatformOverride = null;
+          messenger.setMockMethodCallHandler(channel, null);
+        });
+
+        final engine = ForegroundTaskBackgroundFallEngine();
+        await engine.setUiResumed(true);
+        await engine.saveAskedPermissions({'location', 'microphone'});
+        await engine.stop();
+
+        final saved = await SharedPreferences.getInstance();
+        expect(
+          saved.getKeys().where((key) => key.endsWith('granpal_ui_resumed')),
+          hasLength(1),
+        );
+        expect(await engine.readAskedPermissions(), {'location', 'microphone'});
+      },
+    );
+  });
+
   group('Fall check notification payload & action parsing (Stage 10)', () {
     test('parses fall_check payload and I’m OK / I need help actions', () {
       const target = NotificationTapTarget.elderFallCheck(
@@ -463,8 +518,9 @@ void main() {
 
         await controller.startFallCheck(fallId: 'fall_timeout_1');
 
-        // Full-screen notification must be posted BEFORE wakeUpScreen().
-        expect(callOrder, ['shown_before_wake', 'wake']);
+        // The screen is not lit together with the full-screen notification:
+        // Android would then show only a banner instead of opening E2.
+        expect(callOrder, isEmpty);
         expect(fakeSpeech.spoken, hasLength(1));
         expect(fakeVibration.patterns, [VibrationPattern.fallCheck]);
         expect(fakeNotifications.shown, hasLength(1));
@@ -483,6 +539,7 @@ void main() {
         for (var i = 0; i < 15; i++) {
           now = now.add(const Duration(seconds: 1));
           await tester.pump(const Duration(seconds: 1));
+          expect(callOrder, ['shown_before_wake', 'wake']);
         }
         expect(controller.secondsRemaining, 5);
         expect(fakeVibration.patterns, [
@@ -606,11 +663,13 @@ void main() {
         )..install();
         final fakeBg = _FakeBackgroundFallEngine(
           locationAccess: BackgroundLocationAccess.whileInUse,
-          ignoringBattery: false,
         )..install();
+        final microphone = _FakeMicrophone();
+        SpeechRecognition.engine = microphone;
         addTearDown(() {
           fakeNotifications.uninstall();
           fakeBg.uninstall();
+          useAndroidStandIns();
         });
 
         await tester.pumpWidget(
@@ -619,30 +678,32 @@ void main() {
         await tester.pumpAndSettle();
 
         // Choosing Grandpa starts the permanent foreground service and walks
-        // through the 4 explained permission prompts sequentially.
+        // through the 4 explained permission prompts sequentially (Android's
+        // own location question comes before them).
         await _tap(tester, _elderRoleLabel);
         expect(fakeBg.running, isTrue);
         expect(fakeBg.startCount, greaterThanOrEqualTo(1));
 
-        // 1. Background location explanation ("Allow all the time")
-        expect(find.text('Allow location all the time?'), findsOneWidget);
-        await _tap(tester, 'Open Settings');
-        expect(fakeBg.requestAlwaysLocationCount, 1);
-
-        // 2. Notifications explanation
+        // 1. Notifications explanation
         expect(find.text('Allow GranPal notifications?'), findsOneWidget);
         await _tap(tester, 'Continue');
         expect(fakeNotifications.requestNotificationPermissionCount, 1);
 
-        // 3. Full-screen safety alerts explanation
+        // 2. Full-screen safety alerts explanation
         expect(find.text('Allow full-screen safety alerts?'), findsOneWidget);
         await _tap(tester, 'Open Settings');
         expect(fakeNotifications.requestFullScreenCount, 1);
 
-        // 4. Battery optimisation explanation (test refusing with "Not now")
-        expect(find.text('Keep fall detection running?'), findsOneWidget);
+        // 3. Background location explanation ("Allow all the time")
+        expect(find.text('Allow location all the time?'), findsOneWidget);
+        await _tap(tester, 'Open Settings');
+        expect(fakeBg.requestAlwaysLocationCount, 1);
+
+        // 4. Microphone explanation (test refusing with "Not now")
+        expect(find.text('Allow the microphone?'), findsOneWidget);
         await _tap(tester, 'Not now');
-        expect(fakeBg.requestBatteryCount, 0);
+        expect(microphone.requestCount, 0);
+        expect(find.byType(Dialog), findsNothing);
 
         // Switching to Maria stops the background fall service.
         await _chooseDemoAction(tester, 'Switch role (keep data)');
@@ -654,7 +715,159 @@ void main() {
         await _chooseDemoAction(tester, 'Switch role (keep data)');
         await _tap(tester, _elderRoleLabel);
         expect(fakeBg.running, isTrue);
-        expect(find.text('Keep fall detection running?'), findsNothing);
+        expect(find.byType(Dialog), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'a refused permission is not asked again on the next start, only after Reset demo data',
+      (tester) async {
+        final now = DateTime(2026, 12, 18, 10, 0);
+        final db = InMemoryGranPalDatabase();
+        final fakeNotifications = _FakeNotifications(
+          notificationsEnabled: false,
+        )..install();
+        final fakeBg = _FakeBackgroundFallEngine()..install();
+        addTearDown(() {
+          fakeNotifications.uninstall();
+          fakeBg.uninstall();
+        });
+
+        await tester.pumpWidget(GranPalApp(database: db, clock: () => now));
+        await tester.pumpAndSettle();
+        await _tap(tester, _elderRoleLabel);
+        expect(find.text('Allow GranPal notifications?'), findsOneWidget);
+        await _tap(tester, 'Not now');
+
+        // Close GranPal and start it again with the same saved data.
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(GranPalApp(database: db, clock: () => now));
+        await tester.pumpAndSettle();
+        expect(find.text('Allow GranPal notifications?'), findsNothing);
+
+        await _chooseDemoAction(tester, 'Reset demo data');
+        await _tap(tester, 'Reset');
+        await _tap(tester, _elderRoleLabel);
+        expect(find.text('Allow GranPal notifications?'), findsOneWidget);
+        expect(fakeNotifications.requestNotificationPermissionCount, 0);
+      },
+    );
+
+    testWidgets(
+      'a fall check covers an open permission question, and a role change closes it unanswered',
+      (tester) async {
+        final fakeNotifications = _FakeNotifications(
+          notificationsEnabled: false,
+        )..install();
+        final fakeBg = _FakeBackgroundFallEngine()..install();
+        addTearDown(() {
+          fakeNotifications.uninstall();
+          fakeBg.uninstall();
+        });
+        await tester.pumpWidget(
+          GranPalApp(clock: () => DateTime(2026, 12, 18, 10, 0)),
+        );
+        await tester.pumpAndSettle();
+        await _tap(tester, _elderRoleLabel);
+        final elderQuestion = find.textContaining('fall safety checks');
+        expect(elderQuestion, findsOneWidget);
+
+        fakeBg.emitEvent(
+          const BackgroundFallEvent(
+            type: BackgroundFallEventType.fallDetectedForeground,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Are you okay?'), findsOneWidget);
+        expect(elderQuestion, findsNothing);
+
+        // Not answered yet, so it is there when Grandpa is back on E1.
+        await _tap(tester, 'I’m OK');
+        expect(find.text('Are you okay?'), findsNothing);
+        expect(elderQuestion, findsOneWidget);
+
+        // A tapped reminder closes it too, and it never appears over E4.
+        final db = InMemoryGranPalDatabase();
+        await db.initialize(referenceTime: DateTime(2026, 12, 18, 10, 0));
+        final medication = (await db.getMedications()).last;
+        const update = BackgroundFallEvent(
+          type: BackgroundFallEventType.locationUpdated,
+        );
+        fakeNotifications.tap('med:${medication.id}');
+        await tester.pumpAndSettle();
+        fakeBg.emitEvent(update);
+        await tester.pumpAndSettle();
+        expect(find.text('Medication reminder'), findsOneWidget);
+        expect(elderQuestion, findsNothing);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        fakeBg.emitEvent(update);
+        await tester.pumpAndSettle();
+        expect(elderQuestion, findsOneWidget);
+
+        // Maria's notification changes the role.
+        fakeNotifications.tap(
+          const NotificationTapTarget.caregiverAlerts().encode(),
+        );
+        await tester.pumpAndSettle();
+        expect(elderQuestion, findsNothing);
+        expect(fakeBg.askedPermissions, isNot(contains('notifications')));
+      },
+    );
+
+    testWidgets('an open fall check ignores taps on other notifications', (
+      tester,
+    ) async {
+      final now = DateTime(2026, 12, 18, 12, 20);
+      final db = InMemoryGranPalDatabase();
+      await db.initialize(referenceTime: now);
+      await db.saveSettings(
+        (await db.getSettings()).copyWith(selectedRole: AppRole.elder),
+      );
+      final fakeNotifications = _FakeNotifications()..install();
+      addTearDown(fakeNotifications.uninstall);
+      await tester.pumpWidget(GranPalApp(database: db, clock: () => now));
+      await tester.pumpAndSettle();
+      await _chooseDemoAction(tester, 'Trigger fall');
+      expect(find.text('Are you okay?'), findsOneWidget);
+
+      final medication = (await db.getMedications()).last;
+      fakeNotifications.tap('med:${medication.id}');
+      await tester.pumpAndSettle();
+      expect(find.text('Are you okay?'), findsOneWidget);
+      expect(find.text('Medication reminder'), findsNothing);
+    });
+
+    testWidgets(
+      'E2 speaks and vibrates again after a quick handoff from the background',
+      (tester) async {
+        final now = DateTime(2026, 12, 18, 12, 0);
+        final fakeNotifications = _FakeNotifications()..install();
+        final fakeBg = _FakeBackgroundFallEngine()..install();
+        final fakeSpeech = _FakeSpeech()..install();
+        final fakeVibration = _FakeVibration()..install();
+        addTearDown(() {
+          fakeNotifications.uninstall();
+          fakeBg.uninstall();
+          fakeSpeech.uninstall();
+          fakeVibration.uninstall();
+        });
+        await tester.pumpWidget(GranPalApp(clock: () => now));
+        await tester.pumpAndSettle();
+        await _tap(tester, _elderRoleLabel);
+
+        fakeNotifications.tap(
+          NotificationTapTarget.elderFallCheck(
+            'bgfall_quick',
+            deadlineEpochMs: now
+                .add(const Duration(seconds: 18))
+                .millisecondsSinceEpoch,
+          ).encode(),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('18 seconds left'), findsOneWidget);
+        expect(fakeSpeech.spoken, [FallCheckScreen.spokenPrompt]);
+        expect(fakeVibration.patterns, isNotEmpty);
       },
     );
 
@@ -853,6 +1066,25 @@ void main() {
           ),
           isEmpty,
         );
+
+        // Grandpa cancels it: Maria hears about the false alarm once, and not
+        // again every time GranPal is reopened (the saved id is still there).
+        await _tap(tester, 'Cancel – I’m fine');
+        await _tap(tester, 'Yes, I’m fine');
+        final shownAfterCancel = fakeNotifications.shown.length;
+        expect(shownAfterCancel, greaterThan(0));
+        for (var i = 0; i < 2; i++) {
+          const [
+            AppLifecycleState.inactive,
+            AppLifecycleState.hidden,
+            AppLifecycleState.paused,
+            AppLifecycleState.hidden,
+            AppLifecycleState.inactive,
+            AppLifecycleState.resumed,
+          ].forEach(tester.binding.handleAppLifecycleStateChanged);
+          await tester.pumpAndSettle();
+        }
+        expect(fakeNotifications.shown, hasLength(shownAfterCancel));
 
         // Now simulate a fresh background SOS written directly to DB before
         // Maria taps her notification (main isolate has not reloaded yet).

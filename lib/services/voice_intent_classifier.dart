@@ -389,6 +389,89 @@ abstract final class VoiceIntentClassifier {
     );
   }
 
+  /// The only words a clear "I'm OK" may contain.
+  static const Set<String> _okWords = {
+    'i',
+    'im',
+    'am',
+    'ok',
+    'okay',
+    'o',
+    'k',
+    'fine',
+    'good',
+    'great',
+    'well',
+    'alright',
+    'right',
+    'all',
+    'yes',
+    'yeah',
+    'yep',
+    'really',
+    'totally',
+    'perfectly',
+    'absolutely',
+    'completely',
+    'very',
+    'quite',
+    'just',
+    'feel',
+    'feeling',
+    'doing',
+    'everything',
+    'everythings',
+    'is',
+    'its',
+    'it',
+    'was',
+    'a',
+    'false',
+    'alarm',
+    'thanks',
+    'thank',
+    'you',
+    'granpal',
+    'now',
+    'here',
+  };
+
+  static final RegExp _okQuestion = RegExp(
+    r'^(am|is|was|you)\b|\b(am i|is it|was it|is everything)\b',
+  );
+
+  static final RegExp _doubtAboutTaken = RegExp(
+    r"\b(not|no|never|should|can|could|did i|have i|do i|if|think|maybe|"
+    r"remember|know|half|wrong|still|yet|later|maria|nikos|he|she|they|take|"
+    r"taking|will|going|but|two|twice|another|different|yesterday|nobody|"
+    r"someone|who|would|might|must|almost|probably|hope|guess|nothing|off)\b|"
+    r"n['’]t\b|\?",
+    caseSensitive: false,
+  );
+
+  /// Safety check on top of [classify]: a [VoiceIntent.confirmOk] answer is
+  /// accepted only when every word is a known OK word and the phrase is not a
+  /// question ("am I okay").
+  ///
+  /// A list of bad words would always miss some ("I'm okay I broke my hip").
+  /// Asking Grandpa again is harmless; closing a real fall check is not.
+  static bool isClearOk(String text) {
+    // Numbers and Greek words stay in as unknown words ("okay 112").
+    final words = text
+        .toLowerCase()
+        .replaceAll(RegExp("['’]"), '')
+        .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
+        .where((word) => word.isNotEmpty);
+    return words.isNotEmpty &&
+        words.every(_okWords.contains) &&
+        !_okQuestion.hasMatch(words.join(' '));
+  }
+
+  /// A similar check for [MedicationVoiceIntent.confirmTaken] on E4: questions
+  /// ("did I take it"), plans ("I will take it") and half or wrong doses must
+  /// not record the dose as taken.
+  static bool isClearTaken(String text) => !_doubtAboutTaken.hasMatch(text);
+
   static ({
     String label,
     double confidence,

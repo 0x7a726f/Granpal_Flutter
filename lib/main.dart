@@ -23,9 +23,12 @@ import 'services/fall_detector.dart';
 import 'services/granpal_notifications.dart';
 import 'services/route_observer.dart';
 import 'services/sos_delivery_simulator.dart';
+import 'services/speech_recognition.dart';
 import 'theme/theme.dart';
+import 'widgets/atoms/granpal_action_button.dart';
 import 'widgets/organisms/caregiver_bottom_navigation.dart';
 import 'widgets/organisms/granpal_action_dialog.dart';
+import 'widgets/templates/granpal_actions_layout.dart';
 
 void main() {
   registerFontLicenses();
@@ -56,7 +59,7 @@ class _GranPalAppState extends State<GranPalApp> {
       GlobalKey<CaregiverHomeScreenState>();
   late final GranPalRepository _repository;
   late final SosDeliverySimulator _deliveries;
-  late final Future<void> _loaded;
+  late Future<void> _loaded;
   late final AppLifecycleListener _lifecycle;
   late final DateTime Function() _clock;
   Timer? _clockTimer;
@@ -68,7 +71,6 @@ class _GranPalAppState extends State<GranPalApp> {
   bool _locationTrackingActive = false;
   AppRole? _locationTrackingRole;
   AppRole? _locationAttemptedRole;
-  bool _locationPermissionRequested = false;
   (double, double)? _lastRawLocationFix;
   bool _fallDetectionActive = false;
   bool _fallDetectionAttempted = false;
@@ -77,8 +79,8 @@ class _GranPalAppState extends State<GranPalApp> {
   bool _backgroundFallAttempted = false;
   bool _backgroundFallStopSynced = false;
   int _backgroundFallStartSeq = 0;
-  bool _backgroundPermissionsRequested = false;
-  bool _notificationPermissionRequested = false;
+  bool _elderPermissionsQueued = false;
+  bool _notificationPermissionQueued = false;
   bool _notificationsSnapshotReady = false;
   bool _startupReady = false;
   bool _lastReminderSuggestionsEnabled = true;
@@ -91,6 +93,10 @@ class _GranPalAppState extends State<GranPalApp> {
   bool _handlingNotificationTap = false;
   String? _openReminderMedicationId;
   Future<void> _permissionQueue = Future<void>.value();
+
+  /// Names of the [_Permission]s asked so far. Saved on the phone, so a
+  /// refusal is respected on the next start; only Reset demo data clears it.
+  final Set<String> _askedPermissions = {};
 
   @override
   void initState() {
@@ -119,6 +125,9 @@ class _GranPalAppState extends State<GranPalApp> {
     await GranPalNotifications.initialize(
       onTap: _onNotificationTap,
       onBackgroundResponse: granpalBackgroundNotificationResponse,
+    );
+    _askedPermissions.addAll(
+      await BackgroundFallService.readAskedPermissions(),
     );
     await _repository.initialize();
     if (!mounted) return;
@@ -221,10 +230,14 @@ class _GranPalAppState extends State<GranPalApp> {
     final bgNotifiedId =
         notifiedEmergencyId ??
         await BackgroundFallService.readNotifiedEmergencyAlertId();
-    if (bgNotifiedId != null && bgNotifiedId.isNotEmpty) {
+    if (!mounted || !_repository.isLoaded) return;
+    // Only for an alert this screen has not loaded yet: the saved id stays
+    // after the alert is closed, and would repeat its "cancelled" message.
+    if (bgNotifiedId != null &&
+        bgNotifiedId.isNotEmpty &&
+        !_repository.alerts.any((alert) => alert.id == bgNotifiedId)) {
       _lastActiveEmergencyId = bgNotifiedId;
     }
-    if (!mounted || !_repository.isLoaded) return;
     await _repository.reload();
   }
 
@@ -261,7 +274,7 @@ class _GranPalAppState extends State<GranPalApp> {
 
     if (BackgroundFallService.isSupported) {
       _backgroundFallStopSynced = false;
-      _maybeRequestElderBackgroundPermissions();
+      _askElderPermissions();
       if (!_backgroundFallActive && !_backgroundFallAttempted) {
         _backgroundFallAttempted = true;
         unawaited(_startBackgroundFallService());
@@ -339,6 +352,12 @@ class _GranPalAppState extends State<GranPalApp> {
     }
   }
 
+  /// E2 opened by the background service: opening it stops the service's own
+  /// voice and vibration. Early in the countdown E2 says them again, because
+  /// Grandpa has hardly heard them; later the time is left for the answer.
+  static bool _shouldRepeatFallAlerts(int secondsRemaining) =>
+      secondsRemaining >= 15;
+
   Future<void> _syncPendingBackgroundFallState() async {
     if (!mounted ||
         !_startupReady ||
@@ -362,7 +381,7 @@ class _GranPalAppState extends State<GranPalApp> {
         await _openSafetyFlow(
           checkForFall: true,
           initialSecondsRemaining: remaining,
-          playInitialAlerts: false,
+          playInitialAlerts: _shouldRepeatFallAlerts(remaining),
           backgroundFallId: activeFall.fallId,
         );
         return;
@@ -379,125 +398,144 @@ class _GranPalAppState extends State<GranPalApp> {
     }
   }
 
-  void _maybeRequestElderBackgroundPermissions() {
-    if (_backgroundPermissionsRequested) return;
-    _backgroundPermissionsRequested = true;
-    _notificationPermissionRequested = true;
-    _enqueuePermission(_runElderBackgroundPermissionFlow);
+  void _markAsked(_Permission permission) {
+    _askedPermissions.add(permission.name);
+    unawaited(BackgroundFallService.saveAskedPermissions(_askedPermissions));
   }
 
-  bool get _canShowElderPermissionDialog =>
+  /// Permission questions appear only on the home screen of [role], so they
+  /// never cover a fall check, an SOS, a reminder or each other.
+  bool _canAskPermission(AppRole role) =>
       mounted &&
-      _repository.selectedRole == AppRole.elder &&
+      _repository.selectedRole == role &&
       !_fallCheckOpen &&
       !_sosScreenOpen &&
-      !_handlingNotificationTap;
+      !_handlingNotificationTap &&
+      _navigatorKey.currentState?.canPop() == false;
 
-  Future<void> _runElderBackgroundPermissionFlow() async {
-    if (!_canShowElderPermissionDialog) return;
-
-    // 1. Background location ("Allow all the time") — only offered after
-    //    foreground "While using the app" was granted (Android 11+ requirement).
-    final locationAccess = await BackgroundFallService.checkLocationAccess();
-    if (!_canShowElderPermissionDialog) return;
-    if (locationAccess == BackgroundLocationAccess.whileInUse) {
-      final allow = await _showPermissionExplanation(
-        title: 'Allow location all the time?',
-        message:
-            'So GranPal can share your current place if a fall happens while '
-            'the screen is off or another app is open. Choose “Allow all the '
-            'time” on the next screen.',
-        confirmLabel: 'Open Settings',
-        elderSized: true,
-      );
-      if (allow && _canShowElderPermissionDialog) {
-        final updated = await BackgroundFallService.requestAlwaysLocation();
-        if (updated == BackgroundLocationAccess.always && mounted) {
-          unawaited(BackgroundFallService.refreshBackgroundLocation());
-        }
-      }
-    }
-
-    // 2. Notifications (Android 13+).
-    if (!_canShowElderPermissionDialog) return;
-    if (!await GranPalNotifications.areNotificationsEnabled()) {
-      if (!_canShowElderPermissionDialog) return;
-      final allow = await _showPermissionExplanation(
-        title: 'Allow GranPal notifications?',
-        message:
-            'GranPal uses notifications for medication reminders, fall safety '
-            'checks, and keeping fall detection active outside the app.',
-        confirmLabel: 'Continue',
-        elderSized: true,
-      );
-      if (allow && _canShowElderPermissionDialog) {
-        final granted = await GranPalNotifications.requestPermission();
-        if (granted && mounted && _repository.selectedRole == AppRole.elder) {
-          // Refresh the running foreground service notification so Android 13+
-          // displays "GranPal is watching for falls" immediately after grant.
-          unawaited(BackgroundFallService.start());
-        }
-      }
-    }
-
-    // 3. Full-screen alerts (Android 14+, in Settings).
-    if (!_canShowElderPermissionDialog) return;
-    if (!await GranPalNotifications.canUseFullScreenIntent()) {
-      if (!_canShowElderPermissionDialog) return;
-      final allow = await _showPermissionExplanation(
-        title: 'Allow full-screen safety alerts?',
-        message:
-            'So GranPal can open “Are you okay?” over the lock screen or '
-            'other apps if a fall is detected.',
-        confirmLabel: 'Open Settings',
-        elderSized: true,
-      );
-      if (allow && _canShowElderPermissionDialog) {
-        await GranPalNotifications.requestFullScreenIntentPermission();
-      }
-    }
-
-    // 4. Exclude from battery optimisation so detection stays alive with screen off.
-    if (!_canShowElderPermissionDialog) return;
-    if (!await BackgroundFallService.isIgnoringBatteryOptimizations()) {
-      if (!_canShowElderPermissionDialog) return;
-      final allow = await _showPermissionExplanation(
-        title: 'Keep fall detection running?',
-        message:
-            'Allow GranPal to run without battery limits so it can still '
-            'detect falls while the screen is off.',
-        confirmLabel: 'Allow',
-        elderSized: true,
-      );
-      if (allow && _canShowElderPermissionDialog) {
-        await BackgroundFallService.requestIgnoreBatteryOptimization();
-      }
-    }
+  void _askElderPermissions() {
+    if (_elderPermissionsQueued) return;
+    _elderPermissionsQueued = true;
+    _enqueuePermission(() async {
+      // An interrupted round continues at the next update of the home screen.
+      _elderPermissionsQueued = await _runElderPermissionFlow();
+    });
   }
 
-  Future<bool> _showPermissionExplanation({
+  /// Grandpa's permissions, one after the other. The location permission
+  /// itself is asked first, by [_syncLocationTracking]. Returns `false` when
+  /// something more important (for example a fall check) interrupted it.
+  Future<bool> _runElderPermissionFlow() async {
+    return await _askPermissionOnce(
+          _Permission.notifications,
+          role: AppRole.elder,
+          isAllowed: GranPalNotifications.areNotificationsEnabled,
+          title: 'Allow GranPal notifications?',
+          message:
+              'GranPal uses notifications for medication reminders, fall safety '
+              'checks, and keeping fall detection active outside the app.',
+          confirmLabel: 'Continue',
+          request: () async {
+            final granted = await GranPalNotifications.requestPermission();
+            if (granted &&
+                mounted &&
+                _repository.selectedRole == AppRole.elder) {
+              // Refresh the running foreground service notification so Android
+              // 13+ displays "GranPal is watching for falls" right away.
+              unawaited(BackgroundFallService.start());
+            }
+          },
+        ) &&
+        // Android 14+, in Settings.
+        await _askPermissionOnce(
+          _Permission.fullScreenAlerts,
+          role: AppRole.elder,
+          isAllowed: GranPalNotifications.canUseFullScreenIntent,
+          title: 'Allow full-screen safety alerts?',
+          message:
+              'So GranPal can open “Are you okay?” over the lock screen or '
+              'other apps if a fall is detected.',
+          confirmLabel: 'Open Settings',
+          request: GranPalNotifications.requestFullScreenIntentPermission,
+        ) &&
+        // Android 11+ offers "Allow all the time" only after "While using the
+        // app" was granted.
+        await _askPermissionOnce(
+          _Permission.locationAllTheTime,
+          role: AppRole.elder,
+          isAllowed: () async =>
+              await BackgroundFallService.checkLocationAccess() !=
+              BackgroundLocationAccess.whileInUse,
+          title: 'Allow location all the time?',
+          message:
+              'So GranPal can share your current place if a fall happens while '
+              'the screen is off or another app is open. Choose “Allow all the '
+              'time” on the next screen.',
+          confirmLabel: 'Open Settings',
+          request: () async {
+            final updated = await BackgroundFallService.requestAlwaysLocation();
+            if (updated == BackgroundLocationAccess.always && mounted) {
+              unawaited(BackgroundFallService.refreshBackgroundLocation());
+            }
+          },
+        ) &&
+        await _askPermissionOnce(
+          _Permission.microphone,
+          role: AppRole.elder,
+          isAllowed: SpeechRecognition.hasPermission,
+          title: 'Allow the microphone?',
+          message:
+              'So you can answer GranPal by voice, for example “I’m OK” or '
+              '“Help” after a fall. The buttons always work too.',
+          confirmLabel: 'Continue',
+          request: SpeechRecognition.requestPermission,
+        );
+  }
+
+  /// Explains [permission] in GranPal's own words and then runs [request].
+  ///
+  /// Does nothing when the permission is already allowed or was asked before.
+  /// Returns `false` only when the question could not be shown or was closed
+  /// before an answer; it then counts as not asked.
+  Future<bool> _askPermissionOnce(
+    _Permission permission, {
+    required AppRole role,
+    required Future<bool> Function() isAllowed,
     required String title,
     required String message,
     required String confirmLabel,
-    required bool elderSized,
+    required Future<void> Function() request,
   }) async {
+    if (_askedPermissions.contains(permission.name) || await isAllowed()) {
+      return true;
+    }
     final overlayContext = _navigatorKey.currentState?.overlay?.context;
-    if (!mounted || overlayContext == null || !overlayContext.mounted) {
+    if (overlayContext == null ||
+        !overlayContext.mounted ||
+        !_canAskPermission(role)) {
       return false;
     }
+
     final answer = await showDialog<bool>(
       context: overlayContext,
       builder: (_) => GranPalActionDialog<bool>(
         title: title,
         message: message,
-        elderSized: elderSized,
+        elderSized: role == AppRole.elder,
         choices: [
           (label: confirmLabel, value: true),
           (label: 'Not now', value: false),
         ],
       ),
     );
-    return answer == true;
+    // No answer: a tap outside or Android Back means "Not now". An SOS or a
+    // tapped notification also closes the question (and may change the role);
+    // then it was not answered.
+    if (answer == null && !_canAskPermission(role)) return false;
+
+    _markAsked(permission);
+    if (answer == true) await request();
+    return true;
   }
 
   Future<void> _startFallDetection() async {
@@ -553,18 +591,21 @@ class _GranPalAppState extends State<GranPalApp> {
     if (_locationTrackingActive && _locationTrackingRole == role) return;
     if (_locationAttemptedRole == role) return;
 
+    // Added to the set at once, so it is queued only one time, and saved
+    // after Grandpa has answered.
     final requestPermission =
-        role == AppRole.elder && !_locationPermissionRequested;
-    if (role == AppRole.elder) {
-      _locationPermissionRequested = true;
-    }
+        role == AppRole.elder &&
+        _askedPermissions.add(_Permission.location.name);
     _locationAttemptedRole = role;
     if (_locationTrackingActive && !requestPermission) {
       _locationTrackingRole = role;
       return;
     }
     if (requestPermission) {
-      _enqueuePermission(() => _startLocationTracking(role, true));
+      _enqueuePermission(() async {
+        await _startLocationTracking(role, true);
+        _markAsked(_Permission.location);
+      });
     } else {
       unawaited(_startLocationTracking(role, false));
     }
@@ -671,24 +712,32 @@ class _GranPalAppState extends State<GranPalApp> {
     _notificationsSnapshotReady = true;
   }
 
-  void _maybeRequestNotificationPermission() {
-    if (_notificationPermissionRequested) return;
-    _notificationPermissionRequested = true;
+  void _maybeRequestNotificationPermission(AppRole role) {
+    // With background fall detection, Grandpa's own questions include it.
+    if (role == AppRole.elder && BackgroundFallService.isSupported) return;
+    if (_notificationPermissionQueued ||
+        _askedPermissions.contains(_Permission.notifications.name)) {
+      return;
+    }
+    _notificationPermissionQueued = true;
     _enqueuePermission(() async {
-      if (BackgroundFallService.isSupported &&
-          !await GranPalNotifications.areNotificationsEnabled()) {
-        if (!mounted) return;
-        final allow = await _showPermissionExplanation(
+      if (BackgroundFallService.isSupported) {
+        await _askPermissionOnce(
+          _Permission.notifications,
+          role: role,
+          isAllowed: GranPalNotifications.areNotificationsEnabled,
           title: 'Allow GranPal notifications?',
           message:
               'GranPal uses notifications to alert you about falls, SOS '
               'emergencies, missed medications, and reminder suggestions.',
           confirmLabel: 'Continue',
-          elderSized: false,
+          request: GranPalNotifications.requestPermission,
         );
-        if (!allow || !mounted) return;
+      } else {
+        _markAsked(_Permission.notifications);
+        await GranPalNotifications.requestPermission();
       }
-      await GranPalNotifications.requestPermission();
+      _notificationPermissionQueued = false;
     });
   }
 
@@ -697,8 +746,8 @@ class _GranPalAppState extends State<GranPalApp> {
       return;
     }
 
-    if (_repository.selectedRole != null) {
-      _maybeRequestNotificationPermission();
+    if (_repository.selectedRole case final role?) {
+      _maybeRequestNotificationPermission(role);
       final elderId = _repository.activeElder.id;
       final elderMedications = _repository.medications.where(
         (medication) => medication.elderId == elderId,
@@ -813,6 +862,8 @@ class _GranPalAppState extends State<GranPalApp> {
       if (!mounted) return;
       final navigator = _navigatorKey.currentState;
       if (navigator == null) return;
+      // An open fall check is never closed by another notification.
+      if (_fallCheckOpen && !target.action.isFallCheck) return;
 
       switch (target.action) {
         case NotificationTapAction.elderMedicationReminder:
@@ -893,7 +944,7 @@ class _GranPalAppState extends State<GranPalApp> {
               _openSafetyFlow(
                 checkForFall: true,
                 initialSecondsRemaining: remaining,
-                playInitialAlerts: false,
+                playInitialAlerts: _shouldRepeatFallAlerts(remaining),
                 backgroundFallId: fallId,
               ),
             );
@@ -1081,9 +1132,10 @@ class _GranPalAppState extends State<GranPalApp> {
               await BackgroundFallService.clearAllState();
               await GranPalNotifications.cancelAll();
               await _repository.resetDemoData();
-              _locationPermissionRequested = false;
-              _notificationPermissionRequested = false;
-              _backgroundPermissionsRequested = false;
+              _elderPermissionsQueued = false;
+              _notificationPermissionQueued = false;
+              _askedPermissions.clear();
+              await BackgroundFallService.saveAskedPermissions({});
             } finally {
               if (mounted) {
                 _snapshotNotificationState();
@@ -1272,7 +1324,7 @@ class _GranPalAppState extends State<GranPalApp> {
     await showDialog<bool>(
       context: overlayContext,
       builder: (_) => const GranPalActionDialog(
-        title: 'Could not save the demo alert',
+        title: 'Could not send the alert. Try again.',
         elderSized: true,
         choices: [(label: 'Close', value: true)],
       ),
@@ -1362,14 +1414,36 @@ class _GranPalAppState extends State<GranPalApp> {
       home: FutureBuilder<void>(
         future: _loaded,
         builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return const Scaffold(
-              body: Center(child: Text('Could not load GranPal.')),
-            );
-          }
+          // Checked first: a new try still holds the last error meanwhile.
           if (snapshot.connectionState != ConnectionState.done) {
             return const Scaffold(
               body: Center(child: CircularProgressIndicator()),
+            );
+          }
+          if (snapshot.hasError) {
+            return Scaffold(
+              body: SafeArea(
+                child: GranPalActionsLayout(
+                  centerContent: true,
+                  content: const [
+                    Text(
+                      'Could not open GranPal.',
+                      textAlign: TextAlign.center,
+                      style: GranPalTextStyles.headline,
+                    ),
+                  ],
+                  actions: [
+                    GranPalActionButton(
+                      label: 'Try again',
+                      size: ActionButtonSize.large,
+                      onPressed: () => setState(() {
+                        // It may fail again before this page is rebuilt.
+                        _loaded = _initializeApp()..ignore();
+                      }),
+                    ),
+                  ],
+                ),
+              ),
             );
           }
 
@@ -1399,6 +1473,15 @@ class _GranPalAppState extends State<GranPalApp> {
       ),
     );
   }
+}
+
+/// Android permissions GranPal asks for, in the order Grandpa sees them.
+enum _Permission {
+  location,
+  notifications,
+  fullScreenAlerts,
+  locationAllTheTime,
+  microphone,
 }
 
 @Preview(name: 'GranPal app', group: 'App', size: Size(412, 917))

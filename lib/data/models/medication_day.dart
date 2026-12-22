@@ -24,13 +24,14 @@ MedicationStatus unconfirmedDoseStatus(DateTime now, int hour, int minute) {
   return MedicationStatus.missed;
 }
 
-/// Today's status for a dose when the app first opens on a new day.
+/// Today's status for a dose when the app first opens on a new day, or when
+/// the demo data is first created.
 ///
 /// A dose already more than 60 minutes late stays Pending here instead of
 /// Missed: `GranPalRepository` marks it Missed right after loading, and only
 /// that step creates Maria's "Missed medication" alert (C10). Jumping
 /// straight to Missed would skip the alert.
-MedicationStatus _statusAtStartOfDay(DateTime now, int hour, int minute) {
+MedicationStatus doseStatusAtStartOfDay(DateTime now, int hour, int minute) {
   final status = unconfirmedDoseStatus(now, hour, minute);
   return status == MedicationStatus.missed ? MedicationStatus.pending : status;
 }
@@ -152,7 +153,7 @@ Medication rollMedicationToDay(Medication medication, DateTime now) {
     // A Weekly medication is due only on its weekday; other days it is not
     // in today's schedule at all (see GranPalRepository.activeMedications).
     todayStatus: medication.isScheduledOn(now)
-        ? _statusAtStartOfDay(now, hour, minute)
+        ? doseStatusAtStartOfDay(now, hour, minute)
         : MedicationStatus.upcoming,
     clearTodayConfirmedAt: true,
     clearNextDaySchedule: applySchedule,

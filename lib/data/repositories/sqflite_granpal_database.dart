@@ -11,6 +11,7 @@ class SqfliteGranPalDatabase implements GranPalDatabase {
     this.path = 'granpal.db',
     this.factory,
     this.singleInstance = true,
+    this.busyLimit = const Duration(seconds: 10),
   });
 
   /// File name, or `inMemoryDatabasePath` in tests.
@@ -25,8 +26,43 @@ class SqfliteGranPalDatabase implements GranPalDatabase {
   /// in-flight transactions on the main UI isolate.
   final bool singleInstance;
 
+  /// How long a read or write waits for the other isolate before it fails.
+  final Duration busyLimit;
+
+  static const _busyPause = Duration(milliseconds: 50);
+
   Database? _openedDb;
   Database get _db => _openedDb!;
+
+  /// Runs [action], again and again while the other isolate (the app or the
+  /// fall service) is saving. We wait here in Dart and never inside SQLite:
+  /// on Android all connections share one thread, so a statement waiting there
+  /// would stop the other isolate from ever finishing its save.
+  ///
+  /// Repeating is safe: a transaction that could not start or commit has
+  /// changed nothing.
+  Future<T> _whenFree<T>(Future<T> Function() action) async {
+    final waited = Stopwatch()..start();
+    while (true) {
+      try {
+        return await action();
+      } on DatabaseException catch (error) {
+        if (!_isBusy(error) || waited.elapsed >= busyLimit) rethrow;
+      }
+      await Future<void>.delayed(_busyPause);
+    }
+  }
+
+  static bool _isBusy(DatabaseException error) {
+    // The last byte is the main SQLite code: 5 is busy, 6 is locked.
+    final code = error.getResultCode();
+    if (code != null) return code & 0xff == 5 || code & 0xff == 6;
+    // Android may report a failed open without a code. "Change locale" is the
+    // step of its open that writes to the file.
+    final message = error.toString();
+    return message.contains('locked') ||
+        message.contains('Failed to change locale');
+  }
 
   /// Version 1: Stages 0–8. Version 2: medications.added_day (Weekly day).
   /// Version 3: medications.suggestion_decision_day (F14 answer day).
@@ -66,7 +102,8 @@ class SqfliteGranPalDatabase implements GranPalDatabase {
         version: schemaVersion,
         singleInstance: singleInstance,
         onConfigure: (db) async {
-          await db.execute('PRAGMA busy_timeout = 5000');
+          // Fail at once when the file is busy; [_whenFree] does the waiting.
+          await db.execute('PRAGMA busy_timeout = 0');
         },
         onCreate: (db, _) async {
           for (final statement in _schema) {
@@ -76,13 +113,13 @@ class SqfliteGranPalDatabase implements GranPalDatabase {
         },
         onUpgrade: (db, oldVersion, _) => upgradeSchema(db, oldVersion, now),
       );
-      _openedDb = await (factory ?? databaseFactory).openDatabase(
-        path,
-        options: options,
+      // A failed open closes its connection, so each try starts clean.
+      _openedDb = await _whenFree(
+        () => (factory ?? databaseFactory).openDatabase(path, options: options),
       );
     }
 
-    await _db.transaction((transaction) async {
+    await _transaction((transaction) async {
       final settings = await transaction.query(
         'app_settings',
         columns: ['medication_day'],
@@ -123,7 +160,7 @@ class SqfliteGranPalDatabase implements GranPalDatabase {
   @override
   Future<void> resetToSeedData({DateTime? referenceTime}) async {
     final now = referenceTime ?? DateTime.now();
-    await _db.transaction((transaction) async {
+    await _transaction((transaction) async {
       for (final table in const [
         'dose_confirmations',
         'alerts',
@@ -164,17 +201,22 @@ class SqfliteGranPalDatabase implements GranPalDatabase {
     await batch.commit(noResult: true);
   }
 
+  Future<T> _transaction<T>(Future<T> Function(Transaction) action) =>
+      _whenFree(() => _db.transaction(action));
+
   Future<List<T>> _read<T>(
     String table,
     T Function(Map<String, Object?>) fromMap, {
     String? elderId,
     String orderBy = 'rowid',
   }) async {
-    final rows = await _db.query(
-      table,
-      where: elderId == null ? null : 'elder_id = ?',
-      whereArgs: elderId == null ? null : [elderId],
-      orderBy: orderBy,
+    final rows = await _whenFree(
+      () => _db.query(
+        table,
+        where: elderId == null ? null : 'elder_id = ?',
+        whereArgs: elderId == null ? null : [elderId],
+        orderBy: orderBy,
+      ),
     );
     return List.unmodifiable(rows.map(fromMap));
   }
@@ -194,7 +236,7 @@ class SqfliteGranPalDatabase implements GranPalDatabase {
   }
 
   Future<void> _write(String table, Map<String, Object?> row) =>
-      _db.transaction((transaction) => _upsert(transaction, table, row));
+      _transaction((transaction) => _upsert(transaction, table, row));
 
   @override
   Future<List<Person>> getPeople() => _read('people', Person.fromMap);
@@ -225,7 +267,9 @@ class SqfliteGranPalDatabase implements GranPalDatabase {
 
   @override
   Future<void> deleteMedication(String id) async {
-    await _db.delete('medications', where: 'id = ?', whereArgs: [id]);
+    await _whenFree(
+      () => _db.delete('medications', where: 'id = ?', whereArgs: [id]),
+    );
   }
 
   @override
@@ -241,7 +285,7 @@ class SqfliteGranPalDatabase implements GranPalDatabase {
   Future<void> insertDoseConfirmation(
     DoseConfirmation confirmation, {
     Medication? updatedMedication,
-  }) => _db.transaction((transaction) async {
+  }) => _transaction((transaction) async {
     final rowId = await transaction.insert(
       'dose_confirmations',
       _confirmationRow(confirmation),
@@ -266,13 +310,17 @@ class SqfliteGranPalDatabase implements GranPalDatabase {
 
   @override
   Future<AppSettings> getSettings() async {
-    final rows = await _db.query('app_settings', where: 'id = 1');
+    final rows = await _whenFree(
+      () => _db.query('app_settings', where: 'id = 1'),
+    );
     return AppSettings.fromMap(rows.single);
   }
 
   @override
   Future<void> saveSettings(AppSettings settings) async {
-    await _db.update('app_settings', settings.toMap(), where: 'id = 1');
+    await _whenFree(
+      () => _db.update('app_settings', settings.toMap(), where: 'id = 1'),
+    );
   }
 
   // Keep the model's wall-clock fields and sort histories by absolute time.
@@ -390,11 +438,8 @@ class SqfliteGranPalDatabase implements GranPalDatabase {
   ];
 
   /// Closes this database connection (used by background isolates on teardown).
+  /// Anything still waiting in [_whenFree] then fails with an exception.
   Future<void> close() async {
-    final db = _openedDb;
-    _openedDb = null;
-    if (db != null && db.isOpen) {
-      await db.close();
-    }
+    if (_openedDb case final db? when db.isOpen) await db.close();
   }
 }

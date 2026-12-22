@@ -13,6 +13,14 @@ typedef SpeechTranscriptCallback = void Function(
 /// Speech-to-text engine behind [SpeechRecognition]. Tests replace it with a
 /// fake so tests never touch Android's microphone.
 abstract class SpeechRecognitionEngine {
+  /// Whether GranPal may already use the microphone (`true` where Android
+  /// permissions do not exist, such as the web preview).
+  Future<bool> hasPermission();
+
+  /// Shows Android's microphone question if it is still needed. Returns
+  /// `true` when GranPal can listen afterwards.
+  Future<bool> requestPermission();
+
   /// Starts listening for an English utterance. Returns `true` if listening
   /// started, or `false` when the microphone / speech recognizer is unavailable
   /// or permission was denied.
@@ -42,6 +50,13 @@ class PackageSpeechRecognitionEngine implements SpeechRecognitionEngine {
   final SpeechToText _speech = SpeechToText();
   bool _initialized = false;
   Future<bool>? _initFuture;
+
+  @override
+  Future<bool> hasPermission() async => kIsWeb || await _speech.hasPermission;
+
+  /// The package asks for the microphone while it initializes.
+  @override
+  Future<bool> requestPermission() => _ensureInitialized();
 
   int _listenSeq = 0;
   bool _sessionActive = false;
@@ -311,17 +326,43 @@ abstract final class SpeechRecognition {
   static int _sessionSeq = 0;
   static Object? _activeOwner;
 
+  /// The one speech error that trying again cannot solve. Others (network,
+  /// recognizer busy) may pass, so screens retry a limited number of times.
+  static const String permissionError = 'error_permission';
+
+  /// Whether the microphone is already allowed.
+  static Future<bool> hasPermission() async {
+    try {
+      return await engine.hasPermission();
+    } on Exception {
+      return false;
+    }
+  }
+
+  /// Asks Android for the microphone if it is not allowed yet.
+  static Future<bool> requestPermission() async {
+    try {
+      return await engine.requestPermission();
+    } on Exception {
+      return false;
+    }
+  }
+
   /// Starts listening for spoken words.
   ///
   /// Returns `true` when Android started listening, or `false` on unsupported
   /// platforms (web preview, tests without a fake) or when microphone
   /// permission / recognition is unavailable.
+  ///
+  /// Android's microphone question appears only with [askPermission] (E3), so
+  /// it never covers a fall check (E2) or a reminder (E4).
   static Future<bool> startListening({
     required SpeechTranscriptCallback onResult,
     VoidCallback? onNoMatch,
     void Function(String error)? onError,
     VoidCallback? onDone,
     Object? owner,
+    bool askPermission = false,
     Duration listenFor = const Duration(seconds: 12),
     Duration pauseFor = const Duration(seconds: 3),
   }) async {
@@ -332,6 +373,11 @@ abstract final class SpeechRecognition {
       await engine.cancel();
     } on Exception {
       // Continue attempting to start cleanly.
+    }
+    if (session != _sessionSeq) return false;
+    if (!askPermission && !await hasPermission()) {
+      if (session == _sessionSeq) _activeOwner = null;
+      return false;
     }
     if (session != _sessionSeq) return false;
 
