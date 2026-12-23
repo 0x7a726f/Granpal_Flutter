@@ -25,8 +25,9 @@ class GranPalScreenFit extends StatelessWidget {
   /// Largest text scale that is still fitted (Android "130 %").
   static const double maxTextScale = 1.3;
 
-  /// Height the Figma frame leaves between the status and navigation bars.
-  static const double _designHeight = 869;
+  /// Figma's frame height (917 dp) without the status and navigation bars
+  /// (24 dp each).
+  static const double _designHeight = 917 - 48;
 
   /// The scale for a phone with this window. The keyboard does not change it.
   static double scaleFor(MediaQueryData media) {
