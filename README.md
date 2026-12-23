@@ -77,7 +77,7 @@ Speech becomes text through Android. What it means is decided by a small classif
 
 Open the emulator’s **Extended controls** (the **⋮** button).
 
-- **Fall:** **Virtual sensors → Device pose → Move**: move the phone sharply, then leave it still for two seconds. If it is not strong enough, **Demo Controls → Trigger fall** shows the same check.
+- **Fall:** **Virtual sensors → Device pose → Move**: as Grandpa, drag the **X** or **Y** slider quickly from end to end and back for about two seconds, like shaking the phone. Then let go and leave it still for two seconds. One single move is too weak on the emulator. If nothing happens, shake it again faster, or use **Demo Controls → Trigger fall**, which shows the same check.
 - **Location:** set a place in Athens first (**Location** → search “Syntagma Square” → **Set Location**); the emulator starts in California. Grandpa’s place then follows it on Maria’s map.
 - **Microphone:** turn on **Microphone → Virtual microphone uses host audio input** before speaking.
 - **Vibration** cannot be felt on an emulator.
