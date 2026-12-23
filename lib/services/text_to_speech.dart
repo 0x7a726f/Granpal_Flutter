@@ -22,7 +22,13 @@ class FlutterTtsSpeechEngine implements SpeechEngine {
   /// `flutter_tts` doubles the value on Android, so 0.475 here is 0.95 there.
   static const speechRate = 0.475;
 
-  FlutterTts? _tts;
+  /// Google's "Voice IV" for US English, which the team chose by ear.
+  static const preferredVoice = {
+    'name': 'en-us-x-iol-local',
+    'locale': 'en-US',
+  };
+
+  Future<FlutterTts>? _setup;
   String? _currentId;
 
   /// Whether Android has begun speaking [_currentId].
@@ -31,9 +37,18 @@ class FlutterTtsSpeechEngine implements SpeechEngine {
   @override
   void Function(String id)? onDone;
 
+  /// Sets the engine up once, also when two calls arrive together: setting the
+  /// language again would bring back the phone's default voice.
   Future<FlutterTts> _ready() async {
-    final existing = _tts;
-    if (existing != null) return existing;
+    try {
+      return await (_setup ??= _setUp());
+    } on Object {
+      _setup = null; // The next prompt tries again.
+      rethrow;
+    }
+  }
+
+  Future<FlutterTts> _setUp() async {
     final tts = FlutterTts();
     tts.setStartHandler(() => _started = true);
     tts.setCompletionHandler(_finished);
@@ -49,8 +64,27 @@ class FlutterTtsSpeechEngine implements SpeechEngine {
     if (await tts.setLanguage('en-US') != 1) {
       await tts.setLanguage('en');
     }
+    await _usePreferredVoice(tts);
     await tts.setSpeechRate(speechRate);
-    return _tts = tts;
+    return tts;
+  }
+
+  /// Switches to [preferredVoice] if it is already on the phone. Otherwise the
+  /// phone's default voice stays: a voice that Android still has to download
+  /// could leave the first prompts silent.
+  Future<void> _usePreferredVoice(FlutterTts tts) async {
+    try {
+      final voices = await tts.getVoices;
+      if (voices is! List) return;
+      for (final voice in voices.whereType<Map<Object?, Object?>>()) {
+        if (voice['name'] != preferredVoice['name']) continue;
+        if ('${voice['features']}'.contains('notInstalled')) return;
+        await tts.setVoice(preferredVoice);
+        return;
+      }
+    } on Exception {
+      // This speech engine cannot list its voices.
+    }
   }
 
   void _finished() {
