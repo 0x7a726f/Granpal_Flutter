@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widget_previews.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -50,12 +52,21 @@ class GranPalActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ButtonStyle buttonStyle = GranPalButtonStyles.actionButton(
-      style,
-      size: size,
-      fullWidth: fullWidth,
-      compact: compact,
-    );
+    final ButtonStyle buttonStyle =
+        GranPalButtonStyles.actionButton(
+          style,
+          size: size,
+          fullWidth: fullWidth,
+          compact: compact,
+        ).copyWith(
+          // A little higher on small phones, to stay 48 dp on the real screen.
+          minimumSize: WidgetStatePropertyAll<Size>(
+            Size(
+              fullWidth ? double.infinity : 64,
+              math.max(size.height, GranPalTapTarget.minOf(context)),
+            ),
+          ),
+        );
     final Widget text = Text(label, textAlign: TextAlign.center);
     final Widget? leading = icon == null ? null : Icon(icon);
 

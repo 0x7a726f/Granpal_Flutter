@@ -98,6 +98,79 @@ void main() {
     expect(find.text('Aspirin'), findsOneWidget);
   });
 
+  // Flutter's own check of Android's advice: touch areas of 48 × 48 dp.
+  for (final size in const [Size(412, 917), Size(360, 780), Size(320, 640)]) {
+    testWidgets('every button is at least 48 dp on ${size.width} dp', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      _usePhone(tester, size);
+
+      Future<void> check(String screen) async {
+        final result = await androidTapTargetGuideline.evaluate(tester);
+        expect(result.passed, isTrue, reason: '$screen: ${result.reason}');
+      }
+
+      Future<void> open(String label) async {
+        // The smallest phone scrolls, and a list builds only what is near.
+        if (find.text(label).evaluate().isEmpty) {
+          await tester.scrollUntilVisible(
+            find.text(label),
+            100,
+            scrollable: find.byType(Scrollable).hitTestable().first,
+          );
+        }
+        await tester.ensureVisible(find.text(label).first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label).hitTestable().first);
+        await tester.pumpAndSettle();
+        await check(label);
+      }
+
+      Future<void> back() async {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+
+      await _launch(tester, AppRole.elder);
+      await check('Grandpa’s home');
+      await open('Open reminder');
+      await back();
+      await open('Voice assistant');
+      await open('Send SOS');
+      await back();
+      await back();
+      await tester.longPress(find.text('GranPal'));
+      await tester.pumpAndSettle();
+      await check('Demo Controls');
+      await open('Trigger fall');
+      await open('I need help');
+      await open('Call 112 (simulation)');
+
+      await tester.pumpWidget(const SizedBox());
+      await _launch(tester, AppRole.caregiver);
+      await check('Maria’s home');
+      await open('View alerts');
+      await back();
+      await open('Location');
+      await open('Medications');
+      await open('Move Vitamin D to 14:30?');
+      await open('Keep 14:00');
+      await open('Add medication');
+      await open('Reminder time');
+      await back();
+      await back();
+      await open('More');
+      for (final page in ['Grandpa’s settings', 'Notifications']) {
+        await open(page);
+        await back();
+      }
+      await open('Connected people');
+      await open('Invite caregiver');
+      semantics.dispose();
+    });
+  }
+
   testWidgets('a page that fits cannot be dragged', (tester) async {
     _usePhone(tester, const Size(412, 960));
     await _launch(tester, AppRole.elder);

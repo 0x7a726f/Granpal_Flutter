@@ -10,5 +10,6 @@ export 'granpal_colors.dart';
 export 'granpal_dimensions.dart';
 export 'granpal_palette.dart';
 export 'granpal_shadows.dart';
+export 'granpal_tap_target.dart';
 export 'granpal_text_styles.dart';
 export 'granpal_theme.dart';

@@ -4,12 +4,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../theme/theme.dart';
 
-/// Shows the whole app a little smaller on phones that are smaller than the
+/// Shows the whole app a little smaller on phones with less room than the
 /// Figma frame (412 × 917 dp), so the buttons at the bottom stay in view.
+/// A big phone with a larger screen zoom has less room too.
 ///
 /// Everything shrinks together, like zooming out, so each screen keeps its
 /// Figma proportions. It never goes below [minScale], to keep the text
 /// readable and the buttons large; what still does not fit scrolls.
+/// Touch areas stay at least 48 dp on the real screen ([GranPalTapTarget]).
 ///
 /// Phones at least as big as the frame, landscape, and people who chose a
 /// font size above 130 % get no scaling.
@@ -66,7 +68,13 @@ class GranPalScreenFit extends StatelessWidget {
           // screens.
           child: FittedBox(
             fit: BoxFit.fill,
-            child: SizedBox.fromSize(size: size, child: child),
+            child: SizedBox.fromSize(
+              size: size,
+              child: GranPalTapTarget(
+                min: GranPalSizes.iconButton / scale,
+                child: child,
+              ),
+            ),
           ),
         );
       },

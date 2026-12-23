@@ -21,8 +21,6 @@ class GranPalTopAppBar extends StatelessWidget implements PreferredSizeWidget {
   final bool _showBack;
 
   static const double _backInset = GranPalSpacing.space8;
-  static const double _titleAfterBack =
-      _backInset + GranPalSizes.iconButton + GranPalSpacing.space4;
   static const double _toolbarHeight = 64;
 
   @override
@@ -31,10 +29,26 @@ class GranPalTopAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tapSize = GranPalTapTarget.minOf(context);
     return AppBar(
       title: onTitleLongPress == null
           ? Text(title)
-          : GestureDetector(onLongPress: onTitleLongPress, child: Text(title)),
+          : GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onLongPress: onTitleLongPress,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minWidth: tapSize,
+                  minHeight: tapSize,
+                ),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  widthFactor: 1,
+                  heightFactor: 1,
+                  child: Text(title),
+                ),
+              ),
+            ),
       automaticallyImplyLeading: false,
       toolbarHeight: _toolbarHeight,
       bottom: const PreferredSize(
@@ -42,22 +56,30 @@ class GranPalTopAppBar extends StatelessWidget implements PreferredSizeWidget {
         child: SizedBox(height: GranPalStrokes.stroke1),
       ),
       titleSpacing: _showBack ? 0 : null,
-      leadingWidth: _showBack ? _titleAfterBack : null,
+      leadingWidth: _showBack
+          ? _backInset + tapSize + GranPalSpacing.space4
+          : null,
       leading: _showBack
-          ? const Padding(
-              padding: EdgeInsets.only(left: _backInset),
+          ? Padding(
+              padding: const EdgeInsets.only(left: _backInset),
               child: Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: SizedBox.square(
-                  dimension: GranPalSizes.iconButton,
-                  child: BackButton(),
+                  dimension: tapSize,
+                  child: const BackButton(),
                 ),
               ),
             )
           : null,
       actions: actions == null
           ? null
-          : [...actions!, const SizedBox(width: _backInset)],
+          : [
+              for (final action in actions!)
+                Center(
+                  child: SizedBox.square(dimension: tapSize, child: action),
+                ),
+              const SizedBox(width: _backInset),
+            ],
     );
   }
 }
