@@ -171,6 +171,32 @@ void main() {
     });
   }
 
+  // The check above sees a whole settings row as one item, so the switch,
+  // the only part that reacts, is measured here.
+  for (final size in const [Size(412, 917), Size(360, 780), Size(320, 640)]) {
+    testWidgets('settings switches are 48 dp to touch on ${size.width} dp', (
+      tester,
+    ) async {
+      _usePhone(tester, size);
+      await _launch(tester, AppRole.caregiver);
+      await tester.tap(find.text('More').hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Grandpa’s settings').hitTestable());
+      await tester.pumpAndSettle();
+
+      final first = find.byType(Switch).first;
+      final area = tester.getRect(first);
+      expect(area.width, greaterThanOrEqualTo(47.99));
+      expect(area.height, greaterThanOrEqualTo(47.99));
+
+      // The top edge of that area reacts too.
+      final before = tester.widget<Switch>(first).value;
+      await tester.tapAt(area.topCenter + const Offset(0, 1));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(first).value, !before);
+    });
+  }
+
   testWidgets('a page that fits cannot be dragged', (tester) async {
     _usePhone(tester, const Size(412, 960));
     await _launch(tester, AppRole.elder);

@@ -8,6 +8,8 @@ import 'package:granpal/screens/shared/role_selection_screen.dart';
 import 'package:granpal/services/text_to_speech.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'support/settings_switches.dart';
+
 class _TtsCall {
   const _TtsCall(this.method, {this.id, this.text});
 
@@ -473,7 +475,7 @@ void main() {
         await tester.tap(find.widgetWithText(NavigationDestination, 'More'));
         await tester.pumpAndSettle();
         await _tap(tester, 'Grandpa’s settings');
-        await _tap(tester, 'Voice prompts');
+        await tapSettingsSwitch(tester, 'Voice prompts');
         await _tap(tester, 'Save changes');
         await tester.tap(find.widgetWithText(NavigationDestination, 'Home'));
         await tester.pumpAndSettle();

@@ -2,8 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../theme/theme.dart';
 
-/// Toggle Row (Figma 93:551): icon, title, subtitle and a Switch. The whole
-/// 72 dp row is the touch target. Used on C8 and C9.
+/// Toggle Row (Figma 93:551): icon, title, subtitle and a Switch. Only the
+/// Switch changes the setting. Used on C8 and C9.
 ///
 /// When [onChanged] is `null` the row is locked: the Switch shows its
 /// Disabled look and nothing reacts, as for fall and SOS alerts on C9.
@@ -27,26 +27,34 @@ class GranPalToggleRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final change = onChanged;
+    // On phones with less room the Switch gets a higher touch area, to stay
+    // 48 dp on the real screen. The padding above and below it shrinks by the
+    // same amount, so the row keeps its height.
+    final tapHeight = GranPalTapTarget.minOf(context);
+    final switchPadding =
+        GranPalSpacing.space16 - (tapHeight - GranPalSizes.iconButton) / 2;
     return MergeSemantics(
       child: Material(
         color: GranPalColors.bgSurface,
-        child: InkWell(
-          onTap: change == null ? null : () => change(!value),
-          highlightColor: GranPalColors.statePressed,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: height),
-            child: Padding(
-              padding: const EdgeInsets.all(GranPalSpacing.space16),
-              child: Row(
-                children: [
-                  Icon(
-                    icon,
-                    size: GranPalSizes.icon,
-                    color: GranPalColors.textSecondary,
-                  ),
-                  const SizedBox(width: GranPalSpacing.space16),
-                  Expanded(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: height),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: GranPalSpacing.space16,
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  size: GranPalSizes.icon,
+                  color: GranPalColors.textSecondary,
+                ),
+                const SizedBox(width: GranPalSpacing.space16),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: GranPalSpacing.space16,
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -65,10 +73,16 @@ class GranPalToggleRow extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(width: GranPalSpacing.space16),
-                  Switch(value: value, onChanged: onChanged),
-                ],
-              ),
+                ),
+                const SizedBox(width: GranPalSpacing.space16),
+                Padding(
+                  padding: EdgeInsets.symmetric(vertical: switchPadding),
+                  child: SizedBox(
+                    height: tapHeight,
+                    child: Switch(value: value, onChanged: onChanged),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
