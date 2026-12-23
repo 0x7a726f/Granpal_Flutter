@@ -25,9 +25,10 @@ enum VoiceAssistantOutcome { cancelled, confirmOk, sendSos }
 /// classifier ([VoiceIntentClassifier]) -> app action -> spoken reply.
 ///
 /// Safety rules:
-/// * Sending SOS always asks for confirmation first; cancelling sends nothing.
-/// * The three Figma suggestion chips work as buttons and follow the exact same
-///   processing and confirmation pipeline.
+/// * Spoken SOS requests start a five-second countdown with voice cancellation
+///   so Grandpa can stop it without tapping.
+/// * Typed requests, suggestion chips, and the Send SOS button always ask for
+///   confirmation first; cancelling sends nothing.
 /// * The top-bar keyboard action lets Grandpa (or a tester on web/no-mic
 ///   devices) type any phrase directly into the bundled classifier.
 class VoiceAssistantScreen extends StatefulWidget {
@@ -57,6 +58,25 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
   static const String _micUnavailableHint =
       'Microphone unavailable — tap a phrase, type, or use the buttons below.';
   static const int _maxSilentRetries = 2;
+  static const int _sosCountdownSeconds = 5;
+  static const Set<String> _sosCancelPhrases = {
+    'cancel',
+    'stop',
+    'stop sos',
+    'cancel sos',
+    'cancel the sos',
+    'cancel the alert',
+    'do not send sos',
+    'dont send sos',
+    'do not send an alert',
+    'do not send the alert',
+    'no',
+    'no thank you',
+    'i do not need help',
+    'i am ok',
+    'i am okay',
+    'i am fine',
+  };
 
   VoiceIndicatorState _indicatorState = VoiceIndicatorState.listening;
   String? _heardPhrase;
@@ -69,6 +89,11 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
   int _actionSeq = 0;
   int _silentRetries = 0;
   Timer? _relistenTimer;
+  Timer? _sosTimer;
+  bool _sosCountdownActive = false;
+  int _sosSecondsRemaining = 0;
+  bool _sosCancelRetried = false;
+  bool _sosListening = false;
   late final AppLifecycleListener _lifecycle;
   bool _appPaused = false;
 
@@ -102,6 +127,7 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
   void _onAppPaused() {
     _appPaused = true;
     _relistenTimer?.cancel();
+    _sosListening = false;
     unawaited(SpeechRecognition.cancel(owner: this));
     if (_resumesListening) {
       // Stop the greeting too, or GranPal would hear itself after returning.
@@ -112,6 +138,10 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
   void _onAppResumed() {
     if (!_appPaused) return;
     _appPaused = false;
+    if (_sosCountdownActive && _sosSecondsRemaining > 0) {
+      unawaited(_listenForSosCancel(_actionSeq));
+      return;
+    }
     if (_resumesListening) {
       _silentRetries = 0;
       unawaited(_startListening());
@@ -138,12 +168,14 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
     _coveredByPage = true;
     _actionSeq++;
     _relistenTimer?.cancel();
+    _clearSosCountdown();
     unawaited(SpeechRecognition.cancel(owner: this));
     unawaited(TextToSpeech.stop(owner: this));
     if (_busy && mounted) {
       setState(() {
         _busy = false;
         _indicatorState = VoiceIndicatorState.listening;
+        _statusMessage = null;
       });
     }
   }
@@ -166,6 +198,7 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
     }
     _actionSeq++;
     _relistenTimer?.cancel();
+    _clearSosCountdown();
     unawaited(SpeechRecognition.cancel(owner: this));
     unawaited(TextToSpeech.stop(owner: this));
     super.dispose();
@@ -233,7 +266,7 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
       });
       return;
     }
-    unawaited(_processPhrase(trimmed));
+    unawaited(_processPhrase(trimmed, spoken: true));
   }
 
   void _onSpeechNoMatch() => _retryListening(
@@ -281,7 +314,7 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
     });
   }
 
-  Future<void> _processPhrase(String rawPhrase) async {
+  Future<void> _processPhrase(String rawPhrase, {bool spoken = false}) async {
     final trimmed = rawPhrase.trim();
     if (trimmed.isEmpty || _busy || !_isCurrentRoute) return;
 
@@ -306,7 +339,11 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
 
     switch (prediction.intent) {
       case VoiceIntent.sendSos:
-        await _confirmAndSendSos(seq: seq);
+        if (spoken) {
+          await _startSpokenSosCountdown();
+        } else {
+          await _confirmAndSendSos(seq: seq);
+        }
       case VoiceIntent.callFamily:
         await _executeCallFamily(seq: seq);
       case VoiceIntent.confirmOk when VoiceIntentClassifier.isClearOk(trimmed):
@@ -350,6 +387,203 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
     }
   }
 
+  void _clearSosCountdown() {
+    _sosTimer?.cancel();
+    _sosTimer = null;
+    _sosCountdownActive = false;
+    _sosSecondsRemaining = 0;
+    _sosCancelRetried = false;
+    _sosListening = false;
+  }
+
+  bool _isSosCountdownCurrent(int seq) =>
+      _isCurrentRoute && seq == _actionSeq && _sosCountdownActive;
+
+  bool _isSosCancelPhrase(String text, {required bool isFinal}) {
+    final normalized = text
+        .toLowerCase()
+        .replaceAll('\u2019', "'")
+        .replaceAll('\u2018', "'")
+        .replaceAll("i'm", 'i am')
+        .replaceAll("don't", 'do not')
+        .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
+        .trim();
+    if (_sosCancelPhrases.contains(normalized)) return true;
+    return isFinal &&
+        VoiceIntentClassifier.classify(text).intent == VoiceIntent.confirmOk &&
+        VoiceIntentClassifier.isClearOk(text);
+  }
+
+  Future<void> _startSpokenSosCountdown() async {
+    if (!_isCurrentRoute) return;
+    if (widget.repository.activeEmergencyAlert != null) {
+      _clearSosCountdown();
+      _sendSos();
+      return;
+    }
+
+    final seq = ++_actionSeq;
+    _relistenTimer?.cancel();
+    _clearSosCountdown();
+    _sosCountdownActive = true;
+    const prompt = 'Sending SOS in five seconds. Say cancel to stop.';
+    setState(() {
+      _busy = true;
+      _indicatorState = VoiceIndicatorState.processing;
+      _statusMessage = prompt;
+    });
+    await SpeechRecognition.cancel(owner: this);
+    await TextToSpeech.stop(owner: this);
+    if (!_isSosCountdownCurrent(seq)) return;
+
+    var started = false;
+    Future<void> beginCountdown() async {
+      if (started || !_isSosCountdownCurrent(seq)) return;
+      started = true;
+      _sosTimer?.cancel();
+      await TextToSpeech.stop(owner: this)
+          .timeout(const Duration(seconds: 1), onTimeout: () {});
+      if (!_isSosCountdownCurrent(seq)) return;
+      await _listenForSosCancel(seq);
+      if (!_isSosCountdownCurrent(seq)) return;
+
+      _sosSecondsRemaining = _sosCountdownSeconds;
+      _showSosCountdown();
+      _sosTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+        if (!_isSosCountdownCurrent(seq)) {
+          timer.cancel();
+          return;
+        }
+        _sosSecondsRemaining = _sosCountdownSeconds - timer.tick;
+        if (_sosSecondsRemaining <= 0) {
+          _clearSosCountdown();
+          _relistenTimer?.cancel();
+          unawaited(SpeechRecognition.cancel(owner: this));
+          _sendSos();
+        } else {
+          _showSosCountdown();
+        }
+      });
+    }
+
+    // Fallback in case TTS never fires onComplete.
+    _sosTimer = Timer(
+      const Duration(seconds: 8),
+      () => unawaited(beginCountdown()),
+    );
+    if (_voicePromptsEnabled) {
+      final spoken = await TextToSpeech.speak(
+        prompt,
+        owner: this,
+        onComplete: () => unawaited(beginCountdown()),
+      );
+      if (spoken) return;
+    }
+    await beginCountdown();
+  }
+
+  Future<void> _listenForSosCancel(int seq) async {
+    if (!_isSosCountdownCurrent(seq) || _appPaused) return;
+    final listenFor = Duration(
+      seconds: _sosSecondsRemaining > 0
+          ? _sosSecondsRemaining + 1
+          : _sosCountdownSeconds + 1,
+    );
+    final listening = await SpeechRecognition.startListening(
+      owner: this,
+      listenFor: listenFor,
+      pauseFor: const Duration(milliseconds: 800),
+      onResult: (words, {required isFinal}) {
+        if (!_isSosCountdownCurrent(seq)) return;
+        if (_isSosCancelPhrase(words, isFinal: isFinal)) {
+          unawaited(_cancelSosCountdown());
+        }
+      },
+      onNoMatch: () => _retrySosCancelListener(seq),
+      onError: (_) => _retrySosCancelListener(seq),
+    ).timeout(
+      const Duration(seconds: 3),
+      onTimeout: () {
+        unawaited(SpeechRecognition.cancel(owner: this));
+        return false;
+      },
+    );
+    if (!_isSosCountdownCurrent(seq) || _appPaused) return;
+    _sosListening = listening;
+    if (_sosSecondsRemaining > 0) _showSosCountdown();
+  }
+
+  void _retrySosCancelListener(int seq) {
+    _sosListening = false;
+    if (!_isSosCountdownCurrent(seq) ||
+        _appPaused ||
+        _sosCancelRetried ||
+        _sosSecondsRemaining <= 1) {
+      return;
+    }
+    _sosCancelRetried = true;
+    _relistenTimer?.cancel();
+    _relistenTimer = Timer(const Duration(milliseconds: 250), () {
+      unawaited(_listenForSosCancel(seq));
+    });
+  }
+
+  void _showSosCountdown() {
+    final seconds = _sosSecondsRemaining;
+    final cancelHint = _sosListening
+        ? 'Say cancel or tap Cancel.'
+        : 'Tap Cancel to stop.';
+    setState(() {
+      _statusMessage =
+          'Sending SOS in $seconds ${seconds == 1 ? 'second' : 'seconds'}. $cancelHint';
+    });
+  }
+
+  Future<void> _cancelSosCountdown() async {
+    final seq = ++_actionSeq;
+    _clearSosCountdown();
+    _relistenTimer?.cancel();
+    setState(() {
+      _busy = false;
+      _indicatorState = VoiceIndicatorState.listening;
+      _statusMessage = _micUnavailable
+          ? 'SOS cancelled. Nothing was sent. $_micUnavailableHint'
+          : 'SOS cancelled. Nothing was sent.';
+    });
+    await SpeechRecognition.cancel(owner: this);
+    await TextToSpeech.stop(owner: this);
+    if (!_isCurrentRoute || _appPaused || seq != _actionSeq) return;
+    if (_voicePromptsEnabled) {
+      final spoken = await TextToSpeech.speak(
+        'Okay, SOS cancelled.',
+        owner: this,
+        onComplete: () {
+          if (_isCurrentRoute && !_appPaused && !_busy && !_micUnavailable) {
+            unawaited(_startListening());
+          }
+        },
+      );
+      if (spoken) return;
+    }
+    if (_isCurrentRoute && !_appPaused && !_busy && !_micUnavailable) {
+      await _startListening();
+    }
+  }
+
+  void _sendSos() {
+    if (_voicePromptsEnabled) {
+      // owner: null so dispose() does not silence the handoff to E5.
+      unawaited(
+        TextToSpeech.speak(
+          widget.repository.activeEmergencyAlert != null
+              ? 'Your SOS is already open.'
+              : 'Sending SOS alert now.',
+        ),
+      );
+    }
+    Navigator.of(context).pop(VoiceAssistantOutcome.sendSos);
+  }
+
   Future<void> _confirmAndSendSos({int? seq}) async {
     if (seq == null && (_busy || !_isCurrentRoute)) return;
     final activeSeq = seq ?? ++_actionSeq;
@@ -389,11 +623,7 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
     if (!mounted || !_isCurrentRoute || activeSeq != _actionSeq) return;
 
     if (confirmed == true) {
-      if (_voicePromptsEnabled) {
-        // owner: null so dispose() does not silence the handoff to E5.
-        unawaited(TextToSpeech.speak('Sending SOS alert now.'));
-      }
-      Navigator.of(context).pop(VoiceAssistantOutcome.sendSos);
+      _sendSos();
       return;
     }
 
@@ -507,6 +737,10 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
   }
 
   void _cancelScreen() {
+    if (_sosCountdownActive) {
+      unawaited(_cancelSosCountdown());
+      return;
+    }
     _actionSeq++;
     _relistenTimer?.cancel();
     unawaited(SpeechRecognition.cancel(owner: this));

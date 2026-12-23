@@ -768,6 +768,110 @@ void main() {
       },
     );
 
+    for (final phrase in ['Send a help alert', 'I need help']) {
+      testWidgets(
+        'spoken "$phrase" starts a 5-second countdown and sends SOS without a tap',
+        (tester) async {
+          _setPhoneSize(tester);
+          final tts = _FakeTtsEngine();
+          final stt = _FakeSpeechRecognitionEngine();
+          TextToSpeech.engine = tts;
+          SpeechRecognition.engine = stt;
+
+          final db = InMemoryGranPalDatabase();
+          DateTime clock() => DateTime(2026, 12, 18, 14, 5);
+          await tester.pumpWidget(GranPalApp(database: db, clock: clock));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(AppRole.elder.label));
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('Voice assistant'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Voice assistant'));
+          await tester.pumpAndSettle();
+          expect(stt.isListening, isTrue);
+
+          // A partial transcription must not trigger SOS.
+          stt.emitResult(phrase, isFinal: false);
+          await tester.pump(const Duration(milliseconds: 500));
+          expect(find.text('How can I help?'), findsOneWidget);
+          expect(
+            (await db.getAlerts()).where((alert) => alert.isActive),
+            isEmpty,
+          );
+
+          // Final spoken request starts a 5-second countdown with voice cancel.
+          stt.emitResult(phrase);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 500));
+          await tester.pumpAndSettle();
+          expect(find.byType(Dialog), findsNothing);
+          expect(
+            find.textContaining('Sending SOS in 5 seconds'),
+            findsOneWidget,
+          );
+          expect(stt.isListening, isTrue);
+
+          await tester.pump(const Duration(seconds: 4));
+          expect(
+            (await db.getAlerts()).where((alert) => alert.isActive),
+            isEmpty,
+          );
+
+          await tester.pump(const Duration(seconds: 1));
+          await tester.pumpAndSettle();
+          expect(find.text('SOS sent'), findsOneWidget);
+          expect(tts.spoken, contains('Sending SOS alert now.'));
+          expect(stt.isListening, isFalse);
+
+          final alert = (await db.getAlerts())
+              .where((alert) => alert.isActive)
+              .single;
+          expect(alert.type, AlertType.sosSent);
+          expect(
+            alert.detailText,
+            'Asked for help through the voice assistant.',
+          );
+        },
+      );
+    }
+
+    testWidgets(
+      'spoken SOS countdown waits for announcement and cancels by voice',
+      (tester) async {
+        _setPhoneSize(tester);
+        final tts = _FakeTtsEngine()..autoComplete = false;
+        final stt = _FakeSpeechRecognitionEngine();
+        TextToSpeech.engine = tts;
+        SpeechRecognition.engine = stt;
+        final repo = await _elderRepo();
+        await _openVoiceAssistant(tester, repo);
+        tts.completeActive();
+        await tester.pumpAndSettle();
+
+        stt.emitResult('Send SOS');
+        await tester.pumpAndSettle();
+        expect(
+          tts.spoken.last,
+          'Sending SOS in five seconds. Say cancel to stop.',
+        );
+        await tester.pump(const Duration(seconds: 5));
+        expect(find.text('How can I help?'), findsOneWidget);
+        expect(stt.isListening, isFalse);
+
+        tts.completeActive();
+        await tester.pumpAndSettle();
+        expect(stt.isListening, isTrue);
+        expect(find.textContaining('Sending SOS in 5 seconds'), findsOneWidget);
+
+        stt.emitResult('cancel', isFinal: false);
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 6));
+        expect(find.text('SOS cancelled. Nothing was sent.'), findsOneWidget);
+        expect(find.text('How can I help?'), findsOneWidget);
+        expect(repo.activeEmergencyAlert, isNull);
+      },
+    );
+
     testWidgets(
       'typed "I\'m not fine" -> confirm SOS -> opens E5 and C5 shows voice-assistant explanation',
       (tester) async {

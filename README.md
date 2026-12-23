@@ -64,7 +64,7 @@ GranPal also detects real falls (a moment of falling, a hard hit, then stillness
 ### D. Voice assistant
 
 1. As Grandpa, tap **Voice assistant** and say, for example, “Call my daughter”, “Send a help alert” or “I’m fine”. You can also tap one of the suggestions, or the keyboard icon to type.
-2. An SOS always asks for confirmation first. Cancelling sends nothing.
+2. A spoken SOS request starts a five-second countdown. Say “Cancel” (or tap **Cancel**) to stop it; otherwise **SOS sent** opens automatically. Typing a request, tapping the suggestion chip or tapping **Send SOS** still asks for confirmation first. Grandpa can cancel an active SOS from **SOS sent**.
 
 Speech becomes text through Android. What it means is decided by a small classifier that we trained and that runs on the phone: no online AI service and no large language model.
 
