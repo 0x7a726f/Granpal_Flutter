@@ -7,7 +7,8 @@ import '../../theme/theme.dart';
 ///
 /// Figma describes these as static recognition hints; per `plan.md` and
 /// `todo.md` (Stage 11), they also work as buttons in Phase 3 so Grandpa can
-/// tap a phrase if the microphone is unavailable.
+/// tap a phrase if the microphone is unavailable. The pill stays 44 dp, but
+/// the touch area around it is at least 48 dp ([GranPalTapTarget]).
 class GranPalSuggestionChip extends StatelessWidget {
   const GranPalSuggestionChip({
     super.key,
@@ -75,21 +76,38 @@ class GranPalSuggestionChip extends StatelessWidget {
 
     final outlinedShape = shape.copyWith(side: side);
 
+    final pill = Material(
+      color: background,
+      shape: outlinedShape,
+      clipBehavior: Clip.antiAlias,
+      child: onTap == null
+          ? content
+          : InkWell(
+              onTap: onTap,
+              excludeFromSemantics: true,
+              customBorder: outlinedShape,
+              highlightColor: GranPalColors.statePressed,
+              splashFactory: NoSplash.splashFactory,
+              child: content,
+            ),
+    );
+
     return Semantics(
       button: enabled,
-      child: Material(
-        color: background,
-        shape: outlinedShape,
-        clipBehavior: Clip.antiAlias,
-        child: onTap == null
-            ? content
-            : InkWell(
-                onTap: onTap,
-                customBorder: outlinedShape,
-                highlightColor: GranPalColors.statePressed,
-                splashFactory: NoSplash.splashFactory,
-                child: content,
-              ),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: GranPalTapTarget.minOf(context),
+          ),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            widthFactor: 1,
+            heightFactor: 1,
+            child: pill,
+          ),
+        ),
       ),
     );
   }
