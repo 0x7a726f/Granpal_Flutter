@@ -57,7 +57,7 @@ Real reminders come as Android notifications at the dose time, and again 15 minu
 1. As Grandpa, choose Demo Controls → **Trigger fall**. **Are you okay?** counts down from 20 seconds.
 2. Tap **I’m OK** or **I need help**, say it aloud, or do nothing: with no answer the SOS is sent by itself. An unclear spoken answer is never taken as “I’m OK”; GranPal asks again.
 
-GranPal also detects real falls (a hard jolt, then stillness), even with another app open, the screen off or GranPal swiped away. In Grandpa’s role a permanent notification, **GranPal is watching for falls**, shows that this is on.
+GranPal also detects real falls (a moment of falling, a hard hit, then stillness), even with another app open, the screen off or GranPal swiped away. In Grandpa’s role a permanent notification, **GranPal is watching for falls**, shows that this is on. Putting the phone on a desk or knocking it is not a fall. To try it on a real phone, drop it on a bed from about 40 cm and leave it still for two seconds. A slow slide to the floor, with no moment of falling, can be missed; the SOS button is there for that.
 
 ### D. Voice assistant
 
@@ -77,7 +77,7 @@ Speech becomes text through Android. What it means is decided by a small classif
 
 Open the emulator’s **Extended controls** (the **⋮** button).
 
-- **Fall:** **Virtual sensors → Device pose → Move**: as Grandpa, drag the **X** or **Y** slider quickly from end to end and back for about two seconds, like shaking the phone. Then let go and leave it still for two seconds. One single move is too weak on the emulator. If nothing happens, shake it again faster, or use **Demo Controls → Trigger fall**, which shows the same check.
+- **Fall:** **Virtual sensors → Device pose → Move**: as Grandpa, drag the **Y** slider quickly up and down from end to end for about two seconds. Then let go and leave it still for two seconds. The **X** slider does not work, because moving sideways is not falling. The slider does not always work the first time; **Demo Controls → Trigger fall** always shows the same check.
 - **Location:** set a place in Athens first (**Location** → search “Syntagma Square” → **Set Location**); the emulator starts in California. Grandpa’s place then follows it on Maria’s map.
 - **Microphone:** turn on **Microphone → Virtual microphone uses host audio input** before speaking.
 - **Vibration** cannot be felt on an emulator.
