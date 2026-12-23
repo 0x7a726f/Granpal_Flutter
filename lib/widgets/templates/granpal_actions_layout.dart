@@ -64,9 +64,11 @@ class GranPalActionsLayout extends StatelessWidget {
       builder: (context, constraints) {
         // The Scaffold shrinks the body by the keyboard's height and hides
         // that height from the body's MediaQuery, so read it from the
-        // window. The body's new size rebuilds this builder.
+        // window, in the app's own scale (see GranPalScreenFit). The body's
+        // new size rebuilds this builder.
         final view = View.of(context);
-        final keyboard = view.viewInsets.bottom / view.devicePixelRatio;
+        final keyboard =
+            view.viewInsets.bottom / MediaQuery.devicePixelRatioOf(context);
         return _build(
           scrollTogether:
               !fixActions ||
@@ -97,6 +99,8 @@ class GranPalActionsLayout extends StatelessWidget {
     );
 
     final scrolling = CustomScrollView(
+      // Flutter's default also drags a page that fits.
+      physics: const ScrollPhysics(),
       slivers: [
         SliverFillRemaining(
           hasScrollBody: false,

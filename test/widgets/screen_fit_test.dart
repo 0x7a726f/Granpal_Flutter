@@ -1,0 +1,114 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:granpal/data/data.dart';
+import 'package:granpal/main.dart';
+import 'package:granpal/widgets/templates/granpal_screen_fit.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// A phone of [size] dp with a status bar and Android's three buttons.
+void _usePhone(WidgetTester tester, Size size) {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  const bars = FakeViewPadding(top: 32, bottom: 48);
+  tester.view.padding = bars;
+  tester.view.viewPadding = bars;
+  addTearDown(tester.view.reset);
+}
+
+Future<void> _launch(WidgetTester tester, AppRole role) async {
+  final now = DateTime(2026, 12, 23, 10);
+  final database = InMemoryGranPalDatabase();
+  await database.initialize(referenceTime: now);
+  await database.saveSettings(AppSettings(selectedRole: role));
+  await tester.pumpWidget(GranPalApp(database: database, clock: () => now));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  // The real font: Flutter's test font is much wider, so less would fit.
+  setUpAll(() async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final inter = FontLoader('Inter');
+    for (final weight in ['Regular', 'SemiBold', 'Bold']) {
+      inter.addFont(rootBundle.load('assets/fonts/inter/Inter-$weight.ttf'));
+    }
+    await inter.load();
+  });
+
+  test('scales only phones smaller than the Figma frame, down to 80 %', () {
+    double scale(Size size, {double text = 1}) => GranPalScreenFit.scaleFor(
+      MediaQueryData(
+        size: size,
+        textScaler: TextScaler.linear(text),
+        viewPadding: const EdgeInsets.only(top: 24, bottom: 24),
+      ),
+    );
+    expect(scale(const Size(412, 917)), 1);
+    expect(scale(const Size(480, 1000)), 1);
+    expect(scale(const Size(384, 1000)), closeTo(0.932, 0.001));
+    expect(scale(const Size(360, 780)), closeTo(0.842, 0.001));
+    expect(scale(const Size(320, 480)), 0.8);
+    // Landscape, and people who chose very large text.
+    expect(scale(const Size(780, 360)), 1);
+    expect(scale(const Size(360, 780), text: 1.5), 1);
+  });
+
+  testWidgets('a 360 × 780 phone shows every button of the home screens', (
+    tester,
+  ) async {
+    _usePhone(tester, const Size(360, 780));
+    const bottom = 780.0 - 48;
+
+    await _launch(tester, AppRole.elder);
+    for (final label in ['Open reminder', 'Call family', 'Voice assistant']) {
+      expect(find.text(label).hitTestable(), findsOneWidget, reason: label);
+      expect(tester.getRect(find.text(label)).bottom, lessThan(bottom));
+    }
+
+    await tester.pumpWidget(const SizedBox());
+    await _launch(tester, AppRole.caregiver);
+    for (final label in ['View alerts', 'Call Grandpa']) {
+      expect(find.text(label).hitTestable(), findsOneWidget, reason: label);
+    }
+    await tester.tap(find.text('Medications').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Add medication').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('opening the keyboard on a small phone keeps the scale', (
+    tester,
+  ) async {
+    _usePhone(tester, const Size(360, 780));
+    await _launch(tester, AppRole.caregiver);
+    await tester.tap(find.text('Medications').hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add medication').hitTestable());
+    await tester.pumpAndSettle();
+
+    final field = find.byType(TextField).first;
+    final width = tester.getRect(field).width;
+    await tester.tap(field);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    await tester.enterText(field, 'Aspirin');
+    await tester.pumpAndSettle();
+
+    expect(tester.getRect(field).width, width);
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect(find.text('Aspirin'), findsOneWidget);
+  });
+
+  testWidgets('a page that fits cannot be dragged', (tester) async {
+    _usePhone(tester, const Size(412, 960));
+    await _launch(tester, AppRole.elder);
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.text('Good morning!')),
+    );
+    await gesture.moveBy(const Offset(0, -40));
+    await gesture.moveBy(const Offset(0, -40));
+    await tester.pump();
+    final page = tester.state<ScrollableState>(find.byType(Scrollable).first);
+    expect(page.position.isScrollingNotifier.value, isFalse);
+    await gesture.up();
+  });
+}

@@ -29,6 +29,7 @@ import 'widgets/atoms/granpal_action_button.dart';
 import 'widgets/organisms/caregiver_bottom_navigation.dart';
 import 'widgets/organisms/granpal_action_dialog.dart';
 import 'widgets/templates/granpal_actions_layout.dart';
+import 'widgets/templates/granpal_screen_fit.dart';
 
 void main() {
   registerFontLicenses();
@@ -1411,6 +1412,7 @@ class _GranPalAppState extends State<GranPalApp> {
       title: 'GranPal',
       debugShowCheckedModeBanner: false,
       theme: GranPalTheme.light(),
+      builder: (context, child) => GranPalScreenFit(child: child!),
       home: FutureBuilder<void>(
         future: _loaded,
         builder: (context, snapshot) {

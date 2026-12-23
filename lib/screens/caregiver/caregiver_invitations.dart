@@ -336,6 +336,7 @@ class ConnectedPeopleScreen extends StatelessWidget {
                   );
                 }
                 return ListView(
+                  physics: const ScrollPhysics(),
                   padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
                   children: [
                     for (final (index, item) in content.indexed) ...[

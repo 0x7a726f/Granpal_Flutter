@@ -35,6 +35,7 @@ class CaregiverAlertsScreen extends StatelessWidget {
           }
           final elderName = repository.activeElder.name;
           return ListView(
+            physics: const ScrollPhysics(),
             padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
             children: [
               Text('$elderName’s alerts', style: GranPalTextStyles.headline),
