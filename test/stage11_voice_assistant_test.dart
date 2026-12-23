@@ -548,8 +548,14 @@ void main() {
         ),
       );
 
-      final chipRect = tester.getRect(find.byType(GranPalSuggestionChip));
-      expect(chipRect.height, equals(44));
+      final pill = find.descendant(
+        of: find.byType(GranPalSuggestionChip),
+        matching: find.byType(Material),
+      );
+      expect(tester.getRect(pill).height, equals(44));
+      // The touch area is a little higher than the pill (Android: 48 dp).
+      final touchArea = tester.getRect(find.byType(GranPalSuggestionChip));
+      expect(touchArea.height, equals(48));
       final icon = tester.widget<Icon>(find.byIcon(Icons.mic_none));
       expect(icon.size, equals(20));
 
@@ -561,7 +567,7 @@ void main() {
       );
       expect(material.shape, isA<StadiumBorder>());
 
-      await tester.tap(find.byType(GranPalSuggestionChip));
+      await tester.tapAt(touchArea.topCenter + const Offset(0, 1));
       expect(tapped, isTrue);
     });
 

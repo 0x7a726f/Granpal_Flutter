@@ -168,6 +168,7 @@ class CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
           );
           if (!fit) {
             return ListView(
+              physics: const ScrollPhysics(),
               padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
               children: [
                 heading,
@@ -196,6 +197,7 @@ class CaregiverHomeScreenState extends State<CaregiverHomeScreen> {
 
   /// C6 More (Figma 243:1124): one Menu List with three rows.
   Widget _morePage(String elderName) => ListView(
+    physics: const ScrollPhysics(),
     padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
     children: [
       const Text('More', style: GranPalTextStyles.headline),

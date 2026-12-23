@@ -309,6 +309,9 @@ void main() {
         await _tap(tester, 'Save medication');
         final suggestion = find.text('Move Vitamin D to 14:30?');
         await tester.scrollUntilVisible(suggestion, 100);
+        // Add medication stays at the bottom, so the page may need scrolling.
+        await tester.ensureVisible(find.text('Move Vitamin D to 14:30?'));
+        await tester.pumpAndSettle();
         await _tap(tester, 'Move Vitamin D to 14:30?');
         await _tap(tester, decision ? 'Use 14:30' : 'Keep 14:00');
         expect(suggestion, findsNothing);
