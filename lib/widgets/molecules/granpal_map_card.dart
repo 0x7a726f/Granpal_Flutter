@@ -440,10 +440,13 @@ class _RecentreButton extends StatelessWidget {
     shape: const CircleBorder(
       side: BorderSide(color: GranPalColors.borderSubtle),
     ),
-    child: IconButton(
-      onPressed: onPressed,
-      tooltip: 'Centre on the location',
-      icon: const Icon(Icons.my_location, color: GranPalColors.actionPrimary),
+    child: SizedBox.square(
+      dimension: GranPalTapTarget.minOf(context),
+      child: IconButton(
+        onPressed: onPressed,
+        tooltip: 'Centre on the location',
+        icon: const Icon(Icons.my_location, color: GranPalColors.actionPrimary),
+      ),
     ),
   );
 }

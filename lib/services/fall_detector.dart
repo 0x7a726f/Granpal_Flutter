@@ -22,13 +22,17 @@ class AccelerometerSample {
   double get magnitude => math.sqrt(x * x + y * y + z * z);
 }
 
-/// Pure-Dart fall detector looking for a sharp impact spike followed by
-/// sustained stillness near 1 g.
+/// Pure-Dart fall detector looking for three things in a row: falling, a hard
+/// hit, and then stillness near 1 g.
 ///
-/// Defaults are calibrated for both handheld drops and the Android Emulator's
-/// **Extended controls → Virtual sensors** panel.
+/// While something falls, the accelerometer reads close to zero instead of
+/// 1 g. Putting the phone on a desk or tapping it also gives a hit and then
+/// stillness, but no falling first, so it does not count.
 class FallDetector {
   FallDetector({
+    this.fallingThreshold = defaultFallingThreshold,
+    this.fallingDurationMs = 100,
+    this.fallToImpactMs = 500,
     this.impactThreshold = 22.0,
     this.gravity = 9.81,
     this.stillnessTolerance = 2.0,
@@ -36,6 +40,17 @@ class FallDetector {
     this.postImpactWindowMs = 4500,
     this.cooldownMs = 10000,
   });
+
+  /// Below this total acceleration (m/s², about 0.6 g) the phone is falling.
+  static const double defaultFallingThreshold = 6.0;
+  final double fallingThreshold;
+
+  /// How long (ms) the phone must be falling. 100 ms is a drop of about 5 cm,
+  /// so a phone put down on a desk does not count.
+  final int fallingDurationMs;
+
+  /// Maximum time (ms) between falling and the impact spike.
+  final int fallToImpactMs;
 
   /// Minimum total acceleration magnitude (m/s²) treated as an impact spike.
   final double impactThreshold;
@@ -56,13 +71,15 @@ class FallDetector {
   /// Quiet period (ms) after a confirmed fall during which samples are ignored.
   final int cooldownMs;
 
+  int? _fallingSinceMs;
+  int? _fellAtMs;
   int? _impactTimestampMs;
   int? _stillnessStartMs;
   int? _cooldownUntilMs;
   int? _lastTimestampMs;
 
-  /// Feeds [sample] into the detector and returns `true` once when a sharp
-  /// impact is followed by sustained stillness.
+  /// Feeds [sample] into the detector and returns `true` once when falling
+  /// and a sharp impact are followed by sustained stillness.
   bool addSample(AccelerometerSample sample) {
     if (!sample.x.isFinite || !sample.y.isFinite || !sample.z.isFinite) {
       return false;
@@ -82,6 +99,13 @@ class FallDetector {
     final magnitude = sample.magnitude;
     if (!magnitude.isFinite) return false;
 
+    if (magnitude <= fallingThreshold) {
+      final since = _fallingSinceMs ??= ts;
+      if (ts - since >= fallingDurationMs) _fellAtMs = ts;
+    } else {
+      _fallingSinceMs = null;
+    }
+
     final impactTs = _impactTimestampMs;
     if (impactTs != null &&
         _stillnessStartMs == null &&
@@ -90,7 +114,12 @@ class FallDetector {
     }
 
     if (magnitude >= impactThreshold) {
-      _impactTimestampMs = ts;
+      // After the first hit of a fall, later ones (a bounce) count too.
+      final fellAt = _fellAtMs;
+      if (_impactTimestampMs != null ||
+          (fellAt != null && ts - fellAt <= fallToImpactMs)) {
+        _impactTimestampMs = ts;
+      }
       _stillnessStartMs = null;
       return false;
     }
@@ -103,6 +132,8 @@ class FallDetector {
     if ((magnitude - gravity).abs() <= stillnessTolerance) {
       final stillStart = _stillnessStartMs ??= ts;
       if (ts - stillStart >= stillnessDurationMs) {
+        _fallingSinceMs = null;
+        _fellAtMs = null;
         _impactTimestampMs = null;
         _stillnessStartMs = null;
         _cooldownUntilMs = ts + cooldownMs;
@@ -118,8 +149,10 @@ class FallDetector {
     return false;
   }
 
-  /// Clears any in-progress impact, stillness, and cooldown tracking.
+  /// Clears any in-progress fall, impact, stillness, and cooldown tracking.
   void reset() {
+    _fallingSinceMs = null;
+    _fellAtMs = null;
     _impactTimestampMs = null;
     _stillnessStartMs = null;
     _cooldownUntilMs = null;
@@ -141,15 +174,29 @@ abstract class AccelerometerEngine {
 /// Android's accelerometer, through the `sensors_plus` package.
 ///
 /// Readings come every ~20 ms ("game" rate). To keep work low, calm readings
-/// are passed on at most every [throttle]; any reading of at least
-/// [spikeThreshold] m/s² is always passed on so no impact is missed. The web
+/// are passed on at most every [throttle]; the readings of a fall or a hit
+/// ([isImportant]) are always passed on so none is missed. The web
 /// preview does not read the sensor (returns `false`), as decided in
 /// `plan.md`.
 class PackageAccelerometerEngine implements AccelerometerEngine {
   static const throttle = Duration(milliseconds: 45);
   static const spikeThreshold = 18.0;
 
-  final Stopwatch _clock = Stopwatch()..start();
+  /// Whether [sample] can be part of a fall: near-weightless, or a hit.
+  static bool isImportant(AccelerometerSample sample) =>
+      sample.magnitude >= spikeThreshold ||
+      sample.magnitude <= FallDetector.defaultFallingThreshold;
+
+  /// [event] with the sensor's own time, which stays right when the phone is
+  /// busy and hands over several readings at once.
+  static AccelerometerSample sampleFrom(AccelerometerEvent event) =>
+      AccelerometerSample(
+        x: event.x,
+        y: event.y,
+        z: event.z,
+        timestampMs: event.timestamp.millisecondsSinceEpoch,
+      );
+
   StreamSubscription<AccelerometerEvent>? _subscription;
   int? _lastSentMs;
 
@@ -163,15 +210,9 @@ class PackageAccelerometerEngine implements AccelerometerEngine {
         accelerometerEventStream(samplingPeriod: SensorInterval.gameInterval)
             .listen(
               (event) {
-                final sample = AccelerometerSample(
-                  x: event.x,
-                  y: event.y,
-                  z: event.z,
-                  timestampMs: _clock.elapsedMilliseconds,
-                );
+                final sample = sampleFrom(event);
                 final lastSent = _lastSentMs;
-                final isSpike = sample.magnitude >= spikeThreshold;
-                if (!isSpike &&
+                if (!isImportant(sample) &&
                     lastSent != null &&
                     sample.timestampMs - lastSent < throttle.inMilliseconds) {
                   return;

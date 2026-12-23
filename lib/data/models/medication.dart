@@ -61,6 +61,25 @@ enum ReminderSuggestionDecision {
   }
 }
 
+/// Time as GranPal says it aloud ("8 o’clock in the evening", "2:30 in the
+/// afternoon"). Android would read "20:00" as "twenty hundred".
+String spokenTime(int hour, int minute) {
+  if (minute == 0 && hour == 0) return 'midnight';
+  if (minute == 0 && hour == 12) return 'noon';
+  final hour12 = hour % 12 == 0 ? 12 : hour % 12;
+  final time = minute == 0
+      ? '$hour12 o’clock'
+      : '$hour12:${minute.toString().padLeft(2, '0')}';
+  final partOfDay = switch (hour) {
+    < 5 => 'at night',
+    < 12 => 'in the morning',
+    < 18 => 'in the afternoon',
+    < 21 => 'in the evening',
+    _ => 'at night',
+  };
+  return '$time $partOfDay';
+}
+
 /// Formats an hour/minute pair as 24-hour `HH:mm` (e.g. `08:00`, `14:30`).
 String formatTime24h(int hour, int minute) {
   final hh = hour.toString().padLeft(2, '0');

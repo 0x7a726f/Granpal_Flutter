@@ -81,6 +81,7 @@ class CaregiverDashboard extends StatelessWidget {
         );
 
     return ListView(
+      physics: const ScrollPhysics(),
       padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
       children: [
         const Text('Care dashboard', style: GranPalTextStyles.headline),

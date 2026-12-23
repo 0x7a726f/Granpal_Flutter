@@ -56,10 +56,12 @@ class _FakeAccelerometerEngine implements AccelerometerEngine {
 
   Future<void> emitFallSequence({int? startMs}) async {
     final t0 = startMs ?? _nextTimestampMs;
-    await emitSample(x: 0.0, y: 26.0, z: 0.0, timestampMs: t0);
-    await emitSample(x: 0.0, y: 9.81, z: 0.0, timestampMs: t0 + 100);
+    await emitSample(x: 0.0, y: 0.5, z: 0.0, timestampMs: t0);
+    await emitSample(x: 0.0, y: 0.5, z: 0.0, timestampMs: t0 + 120);
+    await emitSample(x: 0.0, y: 26.0, z: 0.0, timestampMs: t0 + 150);
+    await emitSample(x: 0.0, y: 9.81, z: 0.0, timestampMs: t0 + 200);
     await emitSample(x: 0.0, y: 9.81, z: 0.0, timestampMs: t0 + 900);
-    await emitSample(x: 0.0, y: 9.81, z: 0.0, timestampMs: t0 + 1600);
+    await emitSample(x: 0.0, y: 9.81, z: 0.0, timestampMs: t0 + 1700);
     _nextTimestampMs = t0 + 2000;
   }
 
@@ -110,6 +112,32 @@ void _sendLifecycle(WidgetTester tester, List<AppLifecycleState> states) {
   }
 }
 
+/// Near-weightless readings, ending 20 ms before a hit at [impactMs].
+void _fallUntil(FallDetector detector, int impactMs, {int durationMs = 110}) {
+  for (final ts in [impactMs - 20 - durationMs, impactMs - 20]) {
+    expect(
+      detector.addSample(
+        AccelerometerSample(x: 0, y: 0.5, z: 0, timestampMs: ts),
+      ),
+      isFalse,
+    );
+  }
+}
+
+/// Feeds a hit of [impact] m/s² and two seconds of stillness; returns
+/// whether that was reported as a fall.
+bool _hitThenStill(FallDetector detector, int impactMs, {double impact = 30}) {
+  var fell = detector.addSample(
+    AccelerometerSample(x: 0, y: impact, z: 0, timestampMs: impactMs),
+  );
+  for (var ts = impactMs + 50; ts <= impactMs + 2050; ts += 50) {
+    fell |= detector.addSample(
+      AccelerometerSample(x: 0, y: 9.81, z: 0, timestampMs: ts),
+    );
+  }
+  return fell;
+}
+
 void main() {
   tearDown(() {
     FallDetectionService.resetForTest();
@@ -130,6 +158,7 @@ void main() {
         );
 
         // Sharp impact spike (>= 22 m/s²).
+        _fallUntil(detector, 1200);
         expect(
           detector.addSample(
             const AccelerometerSample(x: 16, y: 18, z: 0, timestampMs: 1200),
@@ -169,10 +198,53 @@ void main() {
       },
     );
 
+    test('a hit without falling first is not a fall: putting the phone on a desk, a knock', () {
+      for (final impact in [22.0, 30.0, 60.0]) {
+        final detector = FallDetector()
+          ..addSample(
+            const AccelerometerSample(x: 0, y: 9.81, z: 0, timestampMs: 0),
+          );
+        expect(_hitThenStill(detector, 1000, impact: impact), isFalse);
+      }
+      // Let go of 1–2 cm above the desk: about 60 ms.
+      final dropped = FallDetector();
+      _fallUntil(dropped, 1000, durationMs: 60);
+      expect(_hitThenStill(dropped, 1000), isFalse);
+    });
+
+    test('a hit counts only within half a second after falling', () {
+      final soon = FallDetector();
+      _fallUntil(soon, 1000);
+      expect(_hitThenStill(soon, 1400), isTrue);
+
+      final late = FallDetector();
+      _fallUntil(late, 1000);
+      expect(_hitThenStill(late, 1600), isFalse);
+    });
+
+    test('a person falling is not fully weightless and still counts', () {
+      final detector = FallDetector();
+      for (final (ts, y) in [(700, 9.0), (780, 7.0), (840, 5.5), (960, 4.0)]) {
+        detector.addSample(
+          AccelerometerSample(x: 0, y: y, z: 0, timestampMs: ts),
+        );
+      }
+      expect(_hitThenStill(detector, 1000), isTrue);
+    });
+
+    test('the sensor wrapper passes on every reading of a fall or a hit', () {
+      bool important(double y) => PackageAccelerometerEngine.isImportant(
+        AccelerometerSample(x: 0, y: y, z: 0, timestampMs: 0),
+      );
+      expect([0.5, 6.0, 18.0, 40.0].every(important), isTrue);
+      expect([7.0, 9.81, 14.0].any(important), isFalse);
+    });
+
     test('partial stillness interrupted by movement resets stillness tracking and expires past post-impact window', () {
       final detector = FallDetector();
 
       // Impact at t = 1000 ms (postImpactWindowMs = 4500 ms -> expires after 5500 ms).
+      _fallUntil(detector, 1000);
       expect(
         detector.addSample(
           const AccelerometerSample(x: 0, y: 25.0, z: 0, timestampMs: 1000),
@@ -248,6 +320,7 @@ void main() {
     test('stillness starting inside post-impact window completes past 4.5 s, while breaking stillness past 4.5 s resets to idle', () {
       // Case 1: impact at t = 0, movement until t = 3100, stillness 3200..4700 triggers cleanly.
       final triggers = FallDetector();
+      _fallUntil(triggers, 0);
       expect(
         triggers.addSample(
           const AccelerometerSample(x: 0, y: 25.0, z: 0, timestampMs: 0),
@@ -283,6 +356,7 @@ void main() {
 
       // Case 2: impact at t = 0, stillness 3200..4500, movement breaks stillness at t = 4600 -> resets to idle.
       final resets = FallDetector();
+      _fallUntil(resets, 0);
       expect(
         resets.addSample(
           const AccelerometerSample(x: 0, y: 25.0, z: 0, timestampMs: 0),
@@ -351,6 +425,7 @@ void main() {
       final detector = FallDetector();
 
       // First fall completes at t = 2600 ms -> cooldown until 12600 ms.
+      _fallUntil(detector, 1000);
       expect(
         detector.addSample(
           const AccelerometerSample(x: 0, y: 24.0, z: 0, timestampMs: 1000),
@@ -371,6 +446,7 @@ void main() {
       );
 
       // Another impact + stillness inside cooldown is ignored completely.
+      _fallUntil(detector, 4000);
       expect(
         detector.addSample(
           const AccelerometerSample(x: 0, y: 28.0, z: 0, timestampMs: 4000),
@@ -397,21 +473,22 @@ void main() {
       );
 
       // At t = 12600 ms cooldown has expired -> a new fall triggers.
+      _fallUntil(detector, 12750);
       expect(
         detector.addSample(
-          const AccelerometerSample(x: 0, y: 25.0, z: 0, timestampMs: 12600),
+          const AccelerometerSample(x: 0, y: 25.0, z: 0, timestampMs: 12750),
         ),
         isFalse,
       );
       expect(
         detector.addSample(
-          const AccelerometerSample(x: 0, y: 9.81, z: 0, timestampMs: 12700),
+          const AccelerometerSample(x: 0, y: 9.81, z: 0, timestampMs: 12850),
         ),
         isFalse,
       );
       expect(
         detector.addSample(
-          const AccelerometerSample(x: 0, y: 9.81, z: 0, timestampMs: 14200),
+          const AccelerometerSample(x: 0, y: 9.81, z: 0, timestampMs: 14350),
         ),
         isTrue,
       );
@@ -421,6 +498,7 @@ void main() {
       final detector = FallDetector();
 
       // First impact at t = 1000 ms, still for 1000 ms (not enough yet).
+      _fallUntil(detector, 1000);
       expect(
         detector.addSample(
           const AccelerometerSample(x: 0, y: 24.0, z: 0, timestampMs: 1000),
@@ -497,6 +575,7 @@ void main() {
       );
 
       // Start a fall sequence, then reset before stillness finishes.
+      _fallUntil(detector, 2000);
       expect(
         detector.addSample(
           const AccelerometerSample(x: 0, y: 26.0, z: 0, timestampMs: 2000),
@@ -529,6 +608,7 @@ void main() {
       );
 
       // Trigger a fall, enter cooldown, then reset -> immediately ready again.
+      _fallUntil(detector, 4000);
       expect(
         detector.addSample(
           const AccelerometerSample(x: 0, y: 26.0, z: 0, timestampMs: 4000),
@@ -549,6 +629,7 @@ void main() {
       );
 
       detector.reset();
+      _fallUntil(detector, 6000);
       expect(
         detector.addSample(
           const AccelerometerSample(x: 0, y: 26.0, z: 0, timestampMs: 6000),

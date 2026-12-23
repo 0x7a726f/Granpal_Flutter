@@ -5,8 +5,11 @@ import '../../theme/theme.dart';
 import '../atoms/granpal_action_button.dart';
 import '../molecules/granpal_info_card.dart';
 import '../molecules/medication_dose_card.dart';
+import '../templates/granpal_actions_layout.dart';
 
 /// C3 content. The caregiver shell supplies the app bar and navigation.
+///
+/// Add medication stays at the bottom, so a long list cannot hide it.
 class MedicationList extends StatelessWidget {
   const MedicationList({
     super.key,
@@ -25,9 +28,8 @@ class MedicationList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(GranPalSpacing.screenMargin),
-      children: [
+    return GranPalActionsLayout(
+      content: [
         const Text('Today’s schedule', style: GranPalTextStyles.headline),
         const SizedBox(height: GranPalSpacing.space16),
         if (medications.isEmpty) const Text('No medications scheduled.'),
@@ -49,7 +51,8 @@ class MedicationList extends StatelessWidget {
             ),
           ),
         ],
-        const SizedBox(height: GranPalSpacing.space16),
+      ],
+      actions: [
         GranPalActionButton(
           label: 'Add medication',
           icon: Icons.add,

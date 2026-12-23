@@ -31,7 +31,7 @@ class MedicationReminderScreen extends StatefulWidget {
       ? 'It’s time for your medication. ${medication.name}, '
             '${medication.dosage}. Say I’ve taken it or Later.'
       : 'Your next medication is ${medication.name}, '
-            '${medication.dosage}, at ${medication.formattedTime}.';
+            '${medication.dosage}, at ${spokenTime(medication.scheduledHour, medication.scheduledMinute)}.';
 
   final Medication medication;
 
