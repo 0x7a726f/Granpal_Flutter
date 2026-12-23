@@ -411,7 +411,6 @@ class BackgroundFallCountdownController {
 /// GranPal was swiped away from Recents.
 class GranPalFallTaskHandler extends TaskHandler {
   final FallDetector _detector = FallDetector();
-  final Stopwatch _sampleClock = Stopwatch()..start();
 
   SqfliteGranPalDatabase? _db;
   GranPalRepository? _repository;
@@ -559,16 +558,9 @@ class GranPalFallTaskHandler extends TaskHandler {
     _accelSub =
         accelerometerEventStream(samplingPeriod: SensorInterval.gameInterval)
             .listen((event) {
-              final sample = AccelerometerSample(
-                x: event.x,
-                y: event.y,
-                z: event.z,
-                timestampMs: _sampleClock.elapsedMilliseconds,
-              );
+              final sample = PackageAccelerometerEngine.sampleFrom(event);
               final lastSent = _lastSentSampleMs;
-              final isSpike =
-                  sample.magnitude >= PackageAccelerometerEngine.spikeThreshold;
-              if (!isSpike &&
+              if (!PackageAccelerometerEngine.isImportant(sample) &&
                   lastSent != null &&
                   sample.timestampMs - lastSent <
                       PackageAccelerometerEngine.throttle.inMilliseconds) {
