@@ -62,7 +62,7 @@ GranPal also detects real falls (a hard jolt, then stillness), even with another
 ### D. Voice assistant
 
 1. As Grandpa, tap **Voice assistant** and say, for example, “Call my daughter”, “Send a help alert” or “I’m fine”. You can also tap one of the suggestions, or the keyboard icon to type.
-2. An SOS always asks for confirmation first. Cancelling sends nothing.
+2. A spoken request for help sends the SOS immediately and opens **SOS sent**. No tap is needed. Typing a request, tapping the suggestion chip or tapping **Send SOS** prompts for confirmation. Grandpa can cancel an active SOS from **SOS sent**.
 
 Speech becomes text through Android. What it means is decided by a small classifier that we trained and that runs on the phone: no online AI service and no large language model.
 
@@ -163,7 +163,7 @@ Codes such as S0, E1–E5 (Grandpa) and C1–C10 (Maria) are the names of the sc
 - **Cancelled fall in Alerts.** A fall alert that Grandpa cancels reads “Possible fall cancelled” in C10. Figma only has “SOS cancelled”, which would hide that it was a fall.
 - **Dates in Alerts.** C10 groups older alerts under the weekday, or the weekday with its date when they are more than six days old. Figma shows only TODAY, YESTERDAY and one weekday.
 - **SOS explanation.** C5 says “Held the SOS button for 2 seconds.” for E1’s SOS button (and screen-reader confirmation) as in Figma, and says “Asked for help through the voice assistant.” when SOS is sent from E3.
-- **Voice assistant suggestion chips and typed input (E3).** Figma’s `Our Assets` marks Suggestion Chips as static hints; in Phase 3 they work as tappable buttons going through the same classifier and SOS confirmation flow, and the top app bar includes a keyboard icon to type any phrase when speaking is not possible.
+- **Voice assistant suggestion chips and typed input (E3).** Figma’s `Our Assets` marks Suggestion Chips as static hints; in Phase 3 they work as tappable buttons going through the classifier, and the top app bar includes a keyboard icon to type any phrase when speaking is not possible. Spoken SOS requests send the alert directly, while typed requests, chips and the **Send SOS** button ask for confirmation.
 - **Without the microphone.** If GranPal cannot listen, the voice bar on E2 and E4 says “Tap to choose a reply” and the circle on E3 says “Tap or type a phrase”. Figma has only the listening and not-understood states. When E3 has stopped listening, a **Listen again** button starts it again.
 - **Reminder suggestion wording.** C3a says Grandpa confirmed the dose around 14:30 “all week” only with seven or more days of data; otherwise it names the number of days (“on 3 days”).
 - **Dashboard buttons.** **View alerts** and **Call Grandpa** sit side by side as in Figma. On a phone a little narrower than Figma’s 412 dp frame (our 411 dp test phone), “Call Grandpa” would wrap, so both buttons use Material 3’s 16 dp padding before the icon instead of 24 dp. With large text they stack.

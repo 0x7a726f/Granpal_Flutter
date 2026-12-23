@@ -25,9 +25,10 @@ enum VoiceAssistantOutcome { cancelled, confirmOk, sendSos }
 /// classifier ([VoiceIntentClassifier]) -> app action -> spoken reply.
 ///
 /// Safety rules:
-/// * Sending SOS always asks for confirmation first; cancelling sends nothing.
-/// * The three Figma suggestion chips work as buttons and follow the exact same
-///   processing and confirmation pipeline.
+/// * A spoken SOS request sends the alert directly, so Grandpa can get help
+///   without having to reach the phone.
+/// * Typed requests, suggestion chips, and the Send SOS button still ask for
+///   confirmation first; cancelling sends nothing.
 /// * The top-bar keyboard action lets Grandpa (or a tester on web/no-mic
 ///   devices) type any phrase directly into the bundled classifier.
 class VoiceAssistantScreen extends StatefulWidget {
@@ -233,7 +234,7 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
       });
       return;
     }
-    unawaited(_processPhrase(trimmed));
+    unawaited(_processPhrase(trimmed, spoken: true));
   }
 
   void _onSpeechNoMatch() => _retryListening(
@@ -281,7 +282,7 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
     });
   }
 
-  Future<void> _processPhrase(String rawPhrase) async {
+  Future<void> _processPhrase(String rawPhrase, {bool spoken = false}) async {
     final trimmed = rawPhrase.trim();
     if (trimmed.isEmpty || _busy || !_isCurrentRoute) return;
 
@@ -306,7 +307,11 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
 
     switch (prediction.intent) {
       case VoiceIntent.sendSos:
-        await _confirmAndSendSos(seq: seq);
+        if (spoken) {
+          _sendSos();
+        } else {
+          await _confirmAndSendSos(seq: seq);
+        }
       case VoiceIntent.callFamily:
         await _executeCallFamily(seq: seq);
       case VoiceIntent.confirmOk when VoiceIntentClassifier.isClearOk(trimmed):
@@ -389,11 +394,7 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
     if (!mounted || !_isCurrentRoute || activeSeq != _actionSeq) return;
 
     if (confirmed == true) {
-      if (_voicePromptsEnabled) {
-        // owner: null so dispose() does not silence the handoff to E5.
-        unawaited(TextToSpeech.speak('Sending SOS alert now.'));
-      }
-      Navigator.of(context).pop(VoiceAssistantOutcome.sendSos);
+      _sendSos();
       return;
     }
 
@@ -419,6 +420,14 @@ class _VoiceAssistantScreenState extends State<VoiceAssistantScreen>
     if (_isCurrentRoute && !_busy && !_micUnavailable) {
       await _startListening();
     }
+  }
+
+  void _sendSos() {
+    if (_voicePromptsEnabled) {
+      // owner: null so dispose() does not silence the handoff to E5.
+      unawaited(TextToSpeech.speak('Sending SOS alert now.'));
+    }
+    Navigator.of(context).pop(VoiceAssistantOutcome.sendSos);
   }
 
   Future<void> _executeCallFamily({int? seq}) async {
