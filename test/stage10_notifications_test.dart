@@ -11,6 +11,8 @@ import 'package:granpal/services/elder_location_service.dart';
 import 'package:granpal/services/granpal_notifications.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'support/settings_switches.dart';
+
 class _ShownNotification {
   const _ShownNotification({
     required this.id,
@@ -705,8 +707,7 @@ void main() {
         await tester.tap(find.widgetWithText(NavigationDestination, 'More'));
         await tester.pumpAndSettle();
         await _tap(tester, 'Notifications');
-        await tester.tap(find.text('Missed medication'));
-        await tester.pumpAndSettle();
+        await tapSettingsSwitch(tester, 'Missed medication');
         await _tap(tester, 'Save changes');
         await tester.pumpAndSettle();
 
@@ -779,8 +780,7 @@ void main() {
         await tester.tap(find.widgetWithText(NavigationDestination, 'More'));
         await tester.pumpAndSettle();
         await _tap(tester, 'Notifications');
-        await tester.tap(find.text('Reminder suggestions'));
-        await tester.pumpAndSettle();
+        await tapSettingsSwitch(tester, 'Reminder suggestions');
         await _tap(tester, 'Save changes');
         await tester.pumpAndSettle();
 
@@ -883,14 +883,12 @@ void main() {
         await tester.tap(find.widgetWithText(NavigationDestination, 'More'));
         await tester.pumpAndSettle();
         await _tap(tester, 'Notifications');
-        await tester.tap(find.text('Reminder suggestions'));
-        await tester.pumpAndSettle();
+        await tapSettingsSwitch(tester, 'Reminder suggestions');
         await _tap(tester, 'Save changes');
 
         // Turn Reminder suggestions back ON -> must NOT emit a surprise notification.
         await _tap(tester, 'Notifications');
-        await tester.tap(find.text('Reminder suggestions'));
-        await tester.pumpAndSettle();
+        await tapSettingsSwitch(tester, 'Reminder suggestions');
         await _tap(tester, 'Save changes');
         expect(
           fake.shown.where((item) => item.title.startsWith('Move ')),

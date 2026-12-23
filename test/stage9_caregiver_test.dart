@@ -8,19 +8,26 @@ import 'package:granpal/theme/theme.dart';
 import 'package:granpal/widgets/molecules/granpal_map_card.dart';
 import 'package:granpal/widgets/molecules/granpal_menu_row.dart';
 import 'package:granpal/widgets/molecules/granpal_selection_option.dart';
+import 'package:granpal/widgets/molecules/granpal_toggle_row.dart';
 import 'package:granpal/widgets/molecules/medication_dose_card.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'support/settings_switches.dart';
 
 Future<void> _launchCaregiver(
   WidgetTester tester,
   InMemoryGranPalDatabase database,
-  DateTime now,
-) async {
+  DateTime now, {
+  String selectedElderId = GranPalDemoConstants.defaultElderId,
+}) async {
   await tester.binding.setSurfaceSize(const Size(412, 917));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await database.initialize(referenceTime: now);
   await database.saveSettings(
-    const AppSettings(selectedRole: AppRole.caregiver),
+    AppSettings(
+      selectedRole: AppRole.caregiver,
+      selectedElderId: selectedElderId,
+    ),
   );
   await tester.pumpWidget(GranPalApp(database: database, clock: () => now));
   await tester.pumpAndSettle();
@@ -35,6 +42,31 @@ Future<void> _tap(WidgetTester tester, String label) async {
 Future<void> _tab(WidgetTester tester, String label) async {
   await tester.tap(find.widgetWithText(NavigationDestination, label));
   await tester.pumpAndSettle();
+}
+
+Future<void> _expectOnlySwitchToggles(
+  WidgetTester tester,
+  String title,
+  String subtitle,
+) async {
+  final row = find.widgetWithText(GranPalToggleRow, title);
+  bool value() => tester.widget<Switch>(settingsSwitch(title)).value;
+  final initial = value();
+  for (final point in [
+    tester.getCenter(find.text(title)),
+    tester.getCenter(find.text(subtitle)),
+    tester.getTopLeft(row) + const Offset(8, 8),
+  ]) {
+    await tester.tapAt(point);
+    await tester.pumpAndSettle();
+    expect(
+      value(),
+      initial,
+      reason: '$title should ignore taps outside its switch',
+    );
+  }
+  await tapSettingsSwitch(tester, title);
+  expect(value(), !initial);
 }
 
 // A fixed Wednesday 13:00, like Figma's demo day (Morning confirmed, the
@@ -247,7 +279,7 @@ void main() {
   );
 
   testWidgets(
-    'settings save explicitly, lock emergencies, and keep drafts local',
+    'only switches toggle settings, with explicit saving and locked emergencies',
     (tester) async {
       final db = InMemoryGranPalDatabase();
       await _launchCaregiver(tester, db, _wednesday);
@@ -257,14 +289,22 @@ void main() {
         find.text('Adjust the experience on Grandpa’s phone.'),
         findsOneWidget,
       );
-      await _tap(tester, 'Voice prompts');
+      await tapSettingsSwitch(tester, 'Voice prompts');
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect((await db.getSettings()).voicePromptsEnabled, isTrue);
 
       await _tap(tester, 'Grandpa’s settings');
-      await _tap(tester, 'Voice prompts');
-      await _tap(tester, 'Vibration');
+      await _expectOnlySwitchToggles(
+        tester,
+        'Voice prompts',
+        'Read reminders aloud',
+      );
+      await _expectOnlySwitchToggles(
+        tester,
+        'Vibration',
+        'Vibrate with reminders',
+      );
       await _tap(tester, 'Save changes');
       await _tap(tester, 'Notifications');
       expect(find.text('Always on for safety'), findsNWidgets(2));
@@ -275,13 +315,20 @@ void main() {
         (true, null),
         (true, null),
       ]);
-      await _tap(tester, 'Fall alerts');
-      expect(
-        tester.widgetList<Switch>(find.byType(Switch)).first.value,
-        isTrue,
+      for (final title in ['Fall alerts', 'SOS and help requests']) {
+        await tapSettingsSwitch(tester, title);
+        expect(tester.widget<Switch>(settingsSwitch(title)).value, isTrue);
+      }
+      await _expectOnlySwitchToggles(
+        tester,
+        'Missed medication',
+        'A dose is not confirmed',
       );
-      await _tap(tester, 'Missed medication');
-      await _tap(tester, 'Reminder suggestions');
+      await _expectOnlySwitchToggles(
+        tester,
+        'Reminder suggestions',
+        'A new reminder time is suggested',
+      );
       await _tap(tester, 'Save changes');
       final settings = await db.getSettings();
       expect(settings.voicePromptsEnabled, isFalse);
@@ -294,6 +341,37 @@ void main() {
       expect(find.text('Move Vitamin D to 14:30?'), findsNothing);
     },
   );
+
+  for (final elderName in ['Grandma', 'Aunt Eleni']) {
+    testWidgets('More and settings use the selected elder name ($elderName)', (
+      tester,
+    ) async {
+      final db = InMemoryGranPalDatabase();
+      await db.initialize(referenceTime: _wednesday);
+      final elder = (await db.getPeople()).singleWhere(
+        (person) => person.name == elderName,
+      );
+      await db.upsertPerson(elder.copyWith(isAvailable: true));
+      await _launchCaregiver(tester, db, _wednesday, selectedElderId: elder.id);
+
+      await _tab(tester, 'More');
+      expect(find.text('Grandpa’s settings'), findsNothing);
+      await _tap(tester, '$elderName’s settings');
+      expect(find.text('$elderName’s settings'), findsNWidgets(2));
+      expect(
+        find.text('Adjust the experience on $elderName’s phone.'),
+        findsOneWidget,
+      );
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await _tap(tester, 'Notifications');
+      expect(
+        find.text('Choose the alerts you receive about $elderName.'),
+        findsOneWidget,
+      );
+    });
+  }
 
   for (final decision in [true, false]) {
     testWidgets(

@@ -5,6 +5,8 @@ import 'package:granpal/services/vibration.dart';
 import 'package:granpal/widgets/atoms/sos_hold_button.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'support/settings_switches.dart';
+
 class _FakeVibrationEngine implements VibrationEngine {
   final List<String> patterns = [];
   int cancelCount = 0;
@@ -214,7 +216,7 @@ void main() {
         await tester.tap(find.widgetWithText(NavigationDestination, 'More'));
         await tester.pumpAndSettle();
         await _tap(tester, 'Grandpa’s settings');
-        await _tap(tester, 'Vibration');
+        await tapSettingsSwitch(tester, 'Vibration');
         await _tap(tester, 'Save changes');
         await tester.tap(find.widgetWithText(NavigationDestination, 'Home'));
         await tester.pumpAndSettle();
