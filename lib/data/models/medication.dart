@@ -71,6 +71,7 @@ String spokenTime(int hour, int minute) {
       ? '$hour12 o’clock'
       : '$hour12:${minute.toString().padLeft(2, '0')}';
   final partOfDay = switch (hour) {
+    < 5 => 'at night',
     < 12 => 'in the morning',
     < 18 => 'in the afternoon',
     < 21 => 'in the evening',

@@ -126,7 +126,9 @@ void main() {
       expect(spokenTime(12, 0), 'noon');
       expect(spokenTime(12, 45), '12:45 in the afternoon');
       expect(spokenTime(0, 0), 'midnight');
-      expect(spokenTime(0, 30), '12:30 in the morning');
+      expect(spokenTime(0, 30), '12:30 at night');
+      expect(spokenTime(4, 59), '4:59 at night');
+      expect(spokenTime(5, 0), '5 o’clock in the morning');
 
       // The reminder for a dose that is not due yet says its time.
       final db = InMemoryGranPalDatabase();
