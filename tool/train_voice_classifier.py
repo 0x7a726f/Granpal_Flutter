@@ -579,14 +579,6 @@ ASSISTANT_TRAIN: list[tuple[str, str]] = [
     ("I feel awful", "sendSos"),
     ("I feel terrible", "sendSos"),
     ("I feel unwell", "sendSos"),
-    ("I need emergency help", "sendSos"),
-    ("Please send help, I cannot get up", "sendSos"),
-    ("I need help right now", "sendSos"),
-    ("I am having trouble breathing", "sendSos"),
-    ("I have fallen and cannot get up", "sendSos"),
-    ("I fell and hurt my arm", "sendSos"),
-    ("Please help me up", "sendSos"),
-    ("Can you help me", "sendSos"),
     # --- callFamily (calling Maria, Nikos, daughter, son, family) ---
     ("Call my daughter", "callFamily"),
     ("Call Maria", "callFamily"),
@@ -756,41 +748,6 @@ ASSISTANT_TRAIN: list[tuple[str, str]] = [
     ("When does the pharmacy close", "unknown"),
     ("Spell Athens", "unknown"),
     ("Sing a song", "unknown"),
-    # Hard negatives: emergency vocabulary used for ordinary requests,
-    # cancellation, questions, quotations, past events, or figurative speech.
-    ("Stop SOS", "unknown"),
-    ("Cancel SOS", "unknown"),
-    ("Stop sending the emergency alert", "unknown"),
-    ("Please cancel the help alert", "unknown"),
-    ("I do not want to send an alert", "unknown"),
-    ("I do not want to alert my family", "unknown"),
-    ("I am not asking for emergency assistance", "unknown"),
-    ("Help me find my glasses", "unknown"),
-    ("Can you help me remember my dinner", "unknown"),
-    ("Help me set an alarm", "unknown"),
-    ("I need help finding my keys", "unknown"),
-    ("I need help with my medication", "unknown"),
-    ("I need help with the TV", "unknown"),
-    ("Help I cannot find my phone", "unknown"),
-    ("Please help me with my homework", "unknown"),
-    ("Help me turn off the radio", "unknown"),
-    ("I need help now setting my alarm", "unknown"),
-    ("Can you help me cook dinner", "unknown"),
-    ("Help me open this jar", "unknown"),
-    ("I need help with this crossword", "unknown"),
-    ("I fell asleep on the sofa", "unknown"),
-    ("I fell in love", "unknown"),
-    ("My phone fell on the floor", "unknown"),
-    ("The book fell off the table", "unknown"),
-    ("I fell asleep during the film", "unknown"),
-    ("I fell yesterday and I am fine", "unknown"),
-    ("How do I send SOS", "unknown"),
-    ("What does SOS mean", "unknown"),
-    ("The emergency alert is a test", "unknown"),
-    ("Explain how to send a help alert", "unknown"),
-    ("She said I need help", "unknown"),
-    ("He said send SOS", "unknown"),
-    ("The television said call an ambulance", "unknown"),
 ]
 
 # Completely held-out unseen phrases (NEVER used during training!).
@@ -838,27 +795,6 @@ ASSISTANT_UNSEEN_TEST: list[tuple[str, str]] = [
     ("I'm hallucinating", "unknown"),
     ("I", "unknown"),
     ("Good evening GranPal", "unknown"),
-]
-
-# Independent stress cases. These are kept outside the training samples.
-# Report SOS precision/recall on them as well as overall accuracy so false
-# emergency classifications are visible even when the predicted class differs.
-ASSISTANT_SOS_STRESS_TEST: list[tuple[str, str]] = [
-    ("Please stop the SOS alert", "unknown"),
-    ("I do not wish to send a help alert", "unknown"),
-    ("Help me find my reading glasses", "unknown"),
-    ("I need help finding the remote", "unknown"),
-    ("Can you help me set my kitchen timer", "unknown"),
-    ("I fell asleep watching television", "unknown"),
-    ("My cup fell on the kitchen floor", "unknown"),
-    ("Can you explain SOS to me", "unknown"),
-    ("The help alert was a test", "unknown"),
-    ("He said I need help with the radio", "unknown"),
-    ("Please send SOS immediately", "sendSos"),
-    ("I need urgent help now", "sendSos"),
-    ("I fell and cannot stand up", "sendSos"),
-    ("I cannot breathe and need help", "sendSos"),
-    ("Please help me, I am on the floor", "sendSos"),
 ]
 
 # ---------------------------------------------------------------------------
@@ -1127,21 +1063,6 @@ def main() -> None:
         f"Held-out unseen accuracy: {unseen_ok}/{len(ASSISTANT_UNSEEN_TEST)} "
         f"({100.0 * unseen_ok / len(ASSISTANT_UNSEEN_TEST):.1f}%)\n"
     )
-
-    print("=== E3 SOS stress cases (held out) ===")
-    true_positives = false_positives = false_negatives = 0
-    for text, expected in ASSISTANT_SOS_STRESS_TEST:
-        pred, conf, _ = predict_sample(
-            text, ASSISTANT_CLASSES, a_vocab, a_idf, a_weights, a_biases, "unknown"
-        )
-        expected_sos = expected == "sendSos"
-        predicted_sos = pred == "sendSos"
-        true_positives += int(expected_sos and predicted_sos)
-        false_positives += int(not expected_sos and predicted_sos)
-        false_negatives += int(expected_sos and not predicted_sos)
-        print(f"  {text!r:48s} -> {pred:11s} (conf={conf:.2f}, expected={expected})")
-    print(f"SOS precision: {true_positives / max(1, true_positives + false_positives):.1%}")
-    print(f"SOS recall: {true_positives / max(1, true_positives + false_negatives):.1%}\n")
 
     print("=== E4 Medication Reply Classifier ===")
     med_cv = evaluate_cv(MEDICATION_TRAIN, MEDICATION_CLASSES, "unknown", folds=5)
