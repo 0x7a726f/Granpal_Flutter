@@ -8,6 +8,8 @@ GranPal helps an older adult (“Grandpa”) stay safe and connected with his fa
 > **Read this first: one phone plays both roles.**
 > **Press and hold the title at the top of the screen (“GranPal”) for about a second** to open **Demo Controls**. From there you can switch between Grandpa and Maria without losing data, trigger a fall or a reminder (as Grandpa), or start again with **Reset demo data**. If a notification banner covers the title, wait a few seconds for it to go away.
 
+> **This is a course demo, not a product for real emergencies.** Everything is saved on this one phone. If you install GranPal on two phones, they do not share data or alerts; a real product would need a server for that.
+
 ## 1. Install
 
 You need only the file `app-release.apk`. No account, server or database setup: demo data is already inside.
