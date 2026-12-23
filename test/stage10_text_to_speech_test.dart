@@ -118,6 +118,74 @@ void main() {
     );
 
     test(
+      'uses the chosen voice only when it is already on the phone',
+      () async {
+        TestWidgetsFlutterBinding.ensureInitialized();
+        const channel = MethodChannel('flutter_tts');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+        // Speaks one sentence on a phone with [voices] (`null`: the engine
+        // cannot list them) and returns the voice that GranPal set, if any.
+        Future<Object?> voiceSetFor(List<Map<String, String>>? voices) async {
+          Object? chosen;
+          messenger.setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'getVoices') {
+              if (voices == null) throw PlatformException(code: 'error');
+              return voices;
+            }
+            if (call.method == 'setVoice') chosen = call.arguments;
+            return 1;
+          });
+          final accepted = await FlutterTtsSpeechEngine().speak('a', 'Hello');
+          expect(accepted, isTrue, reason: 'GranPal must always speak');
+          return chosen;
+        }
+
+        const voice = FlutterTtsSpeechEngine.preferredVoice;
+        const other = {'name': 'en-us-x-iog-local', 'locale': 'en-US'};
+        expect(
+          await voiceSetFor([
+            other,
+            {...voice, 'features': 'networkTimeoutMs'},
+          ]),
+          voice,
+        );
+        expect(
+          await voiceSetFor([
+            {...voice, 'features': 'networkTimeoutMs\tnotInstalled'},
+          ]),
+          isNull,
+        );
+        expect(await voiceSetFor([other]), isNull);
+        expect(await voiceSetFor(null), isNull);
+      },
+    );
+
+    test('sets the engine up once when two calls arrive together', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const channel = MethodChannel('flutter_tts');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final methods = <String>[];
+      var working = false;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (!working) throw PlatformException(code: 'not ready');
+        methods.add(call.method);
+        return 1;
+      });
+
+      final engine = FlutterTtsSpeechEngine();
+      await expectLater(engine.stop(), throwsA(isA<PlatformException>()));
+      working = true; // A failed setup is tried again.
+      await Future.wait([engine.stop(), engine.speak('a', 'Hello')]);
+      expect(methods.where((method) => method == 'setLanguage'), hasLength(1));
+      expect(methods, containsAll(['stop', 'speak']));
+    });
+
+    test(
       'returns false and does not throw when no native handler exists',
       () async {
         TestWidgetsFlutterBinding.ensureInitialized();
