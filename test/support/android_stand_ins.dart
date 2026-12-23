@@ -56,6 +56,7 @@ class UnavailableSpeechRecognitionEngine implements SpeechRecognitionEngine {
     void Function()? onDone,
     Duration listenFor = const Duration(seconds: 12),
     Duration pauseFor = const Duration(seconds: 3),
+    bool allowPartialFallback = true,
   }) async => false;
 
   @override

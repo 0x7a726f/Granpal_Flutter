@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:granpal/data/data.dart';
 import 'package:granpal/data/repositories/sqflite_granpal_database.dart';
@@ -67,6 +69,7 @@ class _FakeSpeechRecognitionEngine implements SpeechRecognitionEngine {
   int cancelCount = 0;
   int stopCount = 0;
   bool isListening = false;
+  bool allowPartialFallback = true;
 
   SpeechTranscriptCallback? _onResult;
   VoidCallback? _onNoMatch;
@@ -90,10 +93,12 @@ class _FakeSpeechRecognitionEngine implements SpeechRecognitionEngine {
     VoidCallback? onDone,
     Duration listenFor = const Duration(seconds: 12),
     Duration pauseFor = const Duration(seconds: 3),
+    bool allowPartialFallback = true,
   }) async {
     startCount++;
     if (!available || !permission) return false;
     isListening = true;
+    this.allowPartialFallback = allowPartialFallback;
     _onResult = onResult;
     _onNoMatch = onNoMatch;
     _onError = onError;
@@ -205,6 +210,69 @@ void main() {
   });
 
   group('VoiceIntentClassifier (bundled on-device ML model)', () {
+    test('automatic SOS requires a complete emergency request', () {
+      for (final phrase in [
+        'Help',
+        'I need help',
+        'Send a help alert',
+        'Please send an SOS right now',
+        'I fell and cannot get up',
+        "I can't breathe",
+        'S.O.S.',
+      ]) {
+        expect(
+          VoiceIntentClassifier.classify(phrase).intent,
+          VoiceIntent.sendSos,
+          reason: phrase,
+        );
+        expect(
+          VoiceIntentClassifier.isClearSos(phrase),
+          isTrue,
+          reason: phrase,
+        );
+      }
+      for (final phrase in [
+        'Stop SOS',
+        'I fell asleep on the sofa',
+        'I do not want to send an alert',
+        'Help me find my glasses',
+        'Can you help me remember my dinner',
+        'Help me set an alarm',
+        'Help I cannot find my phone',
+        'I need help finding my keys',
+        'She said I need help',
+        'How do I send SOS?',
+        'Can you help me?',
+        'I need help with my medication',
+        'I fell in love',
+      ]) {
+        expect(
+          VoiceIntentClassifier.isClearSos(phrase),
+          isFalse,
+          reason: phrase,
+        );
+      }
+      for (final phrase in [
+        'Stop SOS',
+        'Help me find my glasses',
+        'I fell asleep on the sofa',
+        'I do not want to send an alert',
+      ]) {
+        expect(
+          VoiceIntentClassifier.classify(phrase).intent,
+          isNot(VoiceIntent.sendSos),
+          reason: phrase,
+        );
+      }
+      expect(VoiceIntentClassifier.isSosCancellation('Stop SOS'), isTrue);
+      expect(
+        VoiceIntentClassifier.isSosCancellation('Do not cancel SOS'),
+        isFalse,
+      );
+      expect(VoiceIntentClassifier.confirmsSos('yes'), isTrue);
+      expect(VoiceIntentClassifier.confirmsSos('yes, the TV is on'), isFalse);
+    });
+
     test('classifies Figma chip phrases with high confidence', () {
       expect(
         VoiceIntentClassifier.classify('Call my daughter').intent,
@@ -504,6 +572,89 @@ void main() {
   });
 
   group('SpeechRecognition owner isolation', () {
+    testWidgets(
+      'device partial results cannot become final in strict sessions',
+      (tester) async {
+        const channel = MethodChannel('plugin.csdcorp.com/speech_to_text');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        Future<void> fromAndroid(String method, String value) =>
+            messenger.handlePlatformMessage(
+              channel.name,
+              const StandardMethodCodec().encodeMethodCall(
+                MethodCall(method, value),
+              ),
+              (_) {},
+            );
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'listen') {
+            await fromAndroid('notifyStatus', 'listening');
+          }
+          return true;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final engine = PackageSpeechRecognitionEngine();
+        final finals = <String>[];
+        var noMatches = 0;
+        Future<void> start({required bool strict}) async {
+          // The public SpeechRecognition wrapper ends the previous session
+          // before starting another, including the plugin's own listen timer.
+          await engine.cancel();
+          expect(
+            await engine.startListening(
+              allowPartialFallback: !strict,
+              onResult: (words, {required isFinal}) {
+                if (isFinal) finals.add(words);
+              },
+              onNoMatch: () => noMatches++,
+            ),
+            isTrue,
+          );
+        }
+
+        Future<void> words(String text, int resultType) => fromAndroid(
+          'textRecognition',
+          jsonEncode({
+            'alternates': [
+              {'recognizedWords': text, 'confidence': 0.9},
+            ],
+            'resultType': resultType,
+          }),
+        );
+
+        await start(strict: true);
+        await words('Help me', 0);
+        await engine.stop();
+        await tester.pump(const Duration(seconds: 3));
+        expect(
+          finals,
+          isEmpty,
+        ); // The package itself must not promote partials.
+        await fromAndroid('notifyStatus', 'notListening');
+        await tester.pump(const Duration(milliseconds: 1300));
+        expect(
+          finals,
+          isEmpty,
+        ); // GranPal's fallback must not promote them either.
+        expect(noMatches, 1);
+
+        await start(strict: true);
+        await words('I do not want to send', 0);
+        await fromAndroid('notifyStatus', 'doneNoResult');
+        expect(finals, isEmpty);
+        expect(noMatches, 2);
+
+        await start(strict: true);
+        await words('I need help', 2);
+        expect(finals, ['I need help']);
+
+        await start(strict: false);
+        await words('I am okay', 0);
+        await fromAndroid('notifyStatus', 'doneNoResult');
+        expect(finals, ['I need help', 'I am okay']); // E2/E4 fallback remains.
+        await engine.cancel();
+      },
+    );
+
     test('outgoing owner cancel does not stop newer owner session', () async {
       final fake = _FakeSpeechRecognitionEngine();
       SpeechRecognition.engine = fake;
@@ -763,53 +914,174 @@ void main() {
     );
 
     for (final phrase in ['Send a help alert', 'I need help']) {
-      testWidgets('spoken "$phrase" sends SOS without confirmation', (
-        tester,
-      ) async {
+      testWidgets(
+        'spoken "$phrase" sends SOS after five seconds without a tap',
+        (tester) async {
+          _setPhoneSize(tester);
+          final tts = _FakeTtsEngine();
+          final stt = _FakeSpeechRecognitionEngine();
+          TextToSpeech.engine = tts;
+          SpeechRecognition.engine = stt;
+
+          final db = InMemoryGranPalDatabase();
+          DateTime clock() => DateTime(2026, 12, 18, 14, 5);
+          await tester.pumpWidget(GranPalApp(database: db, clock: clock));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(AppRole.elder.label));
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('Voice assistant'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Voice assistant'));
+          await tester.pumpAndSettle();
+          expect(stt.isListening, isTrue);
+          expect(stt.allowPartialFallback, isFalse);
+
+          // A partial transcription must not act on the request.
+          stt.emitResult(phrase, isFinal: false);
+          await tester.pump(const Duration(milliseconds: 500));
+          expect(find.text('How can I help?'), findsOneWidget);
+          expect(
+            (await db.getAlerts()).where((alert) => alert.isActive),
+            isEmpty,
+          );
+
+          // The final spoken request starts a hands-free cancellation window.
+          stt.emitResult(phrase);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 500));
+          await tester.pumpAndSettle();
+          expect(find.byType(Dialog), findsNothing);
+          expect(
+            find.textContaining('Sending SOS in 5 seconds'),
+            findsOneWidget,
+          );
+          expect(stt.isListening, isTrue);
+          await tester.pump(const Duration(seconds: 4));
+          expect(
+            (await db.getAlerts()).where((alert) => alert.isActive),
+            isEmpty,
+          );
+          await tester.pump(const Duration(seconds: 1));
+          await tester.pumpAndSettle();
+          expect(find.text('SOS sent'), findsOneWidget);
+          expect(tts.spoken, contains('Sending SOS alert now.'));
+          expect(stt.isListening, isFalse);
+
+          final alert = (await db.getAlerts())
+              .where((alert) => alert.isActive)
+              .single;
+          expect(alert.type, AlertType.sosSent);
+          expect(
+            alert.detailText,
+            'Asked for help through the voice assistant.',
+          );
+        },
+      );
+    }
+
+    testWidgets(
+      'SOS countdown waits for speech and can be cancelled by voice',
+      (tester) async {
+        _setPhoneSize(tester);
+        final tts = _FakeTtsEngine()..autoComplete = false;
+        final stt = _FakeSpeechRecognitionEngine();
+        TextToSpeech.engine = tts;
+        SpeechRecognition.engine = stt;
+        final repo = await _elderRepo();
+        await _openVoiceAssistant(tester, repo);
+        tts.completeActive(); // Greeting.
+        await tester.pumpAndSettle();
+        stt.emitResult('Send SOS');
+        await tester.pumpAndSettle();
+        expect(
+          tts.spoken.last,
+          'Sending SOS in five seconds. Say cancel to stop.',
+        );
+        await tester.pump(
+          const Duration(seconds: 5),
+        ); // Announcement still playing.
+        expect(find.text('How can I help?'), findsOneWidget);
+        expect(stt.isListening, isFalse);
+        tts.completeActive();
+        await tester.pumpAndSettle();
+        expect(stt.isListening, isTrue);
+        expect(find.textContaining('Sending SOS in 5 seconds'), findsOneWidget);
+        stt.emitResult('Stop SOS');
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 6));
+        expect(find.text('SOS cancelled. Nothing was sent.'), findsOneWidget);
+        expect(find.text('How can I help?'), findsOneWidget);
+        expect(repo.activeEmergencyAlert, isNull);
+      },
+    );
+
+    testWidgets(
+      'ambiguous distress requires a genuine spoken yes before the countdown',
+      (tester) async {
         _setPhoneSize(tester);
         final tts = _FakeTtsEngine();
         final stt = _FakeSpeechRecognitionEngine();
         TextToSpeech.engine = tts;
         SpeechRecognition.engine = stt;
-
-        final db = InMemoryGranPalDatabase();
-        DateTime clock() => DateTime(2026, 12, 18, 14, 5);
-        await tester.pumpWidget(GranPalApp(database: db, clock: clock));
+        final repo = await _elderRepo();
+        await _openVoiceAssistant(tester, repo);
+        stt.emitResult("I'm not fine");
         await tester.pumpAndSettle();
-        await tester.tap(find.text(AppRole.elder.label));
-        await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text('Voice assistant'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Voice assistant'));
-        await tester.pumpAndSettle();
-        expect(stt.isListening, isTrue);
-
-        // A partial transcription must not act on the request.
-        stt.emitResult(phrase, isFinal: false);
-        await tester.pump(const Duration(milliseconds: 500));
-        expect(find.text('How can I help?'), findsOneWidget);
         expect(
-          (await db.getAlerts()).where((alert) => alert.isActive),
-          isEmpty,
+          find.text('Do you need emergency help? Say yes or no.'),
+          findsOneWidget,
         );
-
-        // The final spoken request opens E5 without any further taps.
-        stt.emitResult(phrase);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 500));
+        expect(stt.isListening, isTrue);
+        stt.emitResult('yes', isFinal: false);
+        await tester.pump(const Duration(seconds: 5));
+        expect(find.textContaining('Sending SOS in'), findsNothing);
+        expect(repo.activeEmergencyAlert, isNull);
+        stt.emitResult('yes');
         await tester.pumpAndSettle();
-        expect(find.byType(Dialog), findsNothing);
-        expect(find.text('SOS sent'), findsOneWidget);
-        expect(tts.spoken, contains('Sending SOS alert now.'));
-        expect(stt.isListening, isFalse);
+        expect(find.textContaining('Sending SOS in 5 seconds'), findsOneWidget);
+        stt.emitResult('cancel');
+        await tester.pumpAndSettle();
+        expect(find.text('SOS cancelled. Nothing was sent.'), findsOneWidget);
+        expect(repo.activeEmergencyAlert, isNull);
+      },
+    );
 
-        final alert = (await db.getAlerts())
-            .where((alert) => alert.isActive)
-            .single;
-        expect(alert.type, AlertType.sosSent);
-        expect(alert.detailText, 'Asked for help through the voice assistant.');
+    for (final phrase in ['Stop SOS', 'Help me find my glasses', 'I fell asleep on the sofa']) {
+      testWidgets('spoken ordinary or negative request "$phrase" never starts SOS', (tester) async {
+        _setPhoneSize(tester);
+        TextToSpeech.engine = _FakeTtsEngine();
+        final stt = _FakeSpeechRecognitionEngine();
+        SpeechRecognition.engine = stt;
+        final repo = await _elderRepo();
+        await _openVoiceAssistant(tester, repo);
+
+        stt.emitResult(phrase);
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 6));
+        expect(find.text('How can I help?'), findsOneWidget);
+        expect(find.textContaining('Sending SOS in'), findsNothing);
+        expect(repo.activeEmergencyAlert, isNull);
       });
     }
+
+    testWidgets('inconclusive spoken help request times out without an SOS', (tester) async {
+      _setPhoneSize(tester);
+      TextToSpeech.engine = _FakeTtsEngine();
+      final stt = _FakeSpeechRecognitionEngine();
+      SpeechRecognition.engine = stt;
+      final repo = await _elderRepo();
+      await _openVoiceAssistant(tester, repo);
+      // This is a genuine false-positive of the retrained classifier. The
+      // full-phrase guard must prevent an automatic countdown.
+      stt.emitResult('I need help assembling a chair');
+      await tester.pumpAndSettle();
+      expect(find.text('Do you need emergency help? Say yes or no.'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      expect(find.text('No SOS was sent.'), findsOneWidget);
+      expect(find.text('How can I help?'), findsOneWidget);
+      expect(repo.activeEmergencyAlert, isNull);
+    });
 
     testWidgets(
       'typed "I\'m not fine" -> confirm SOS -> opens E5 and C5 shows voice-assistant explanation',

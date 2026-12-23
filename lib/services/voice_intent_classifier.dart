@@ -312,8 +312,7 @@ abstract final class VoiceIntentClassifier {
     return false;
   }
 
-  /// Extracts negation-aware word unigrams and bigrams from [text].
-  static List<String> extractFeatures(String text) {
+  static String _normalizeText(String text) {
     var normalized = text
         .toLowerCase()
         .replaceAll('\u2019', "'")
@@ -327,7 +326,12 @@ abstract final class VoiceIntentClassifier {
     for (final (pattern, replacement) in _idioms) {
       normalized = normalized.replaceAll(pattern, replacement);
     }
+    return normalized;
+  }
 
+  /// Extracts negation-aware word unigrams and bigrams from [text].
+  static List<String> extractFeatures(String text) {
+    final normalized = _normalizeText(text);
     final tokens = <String>[];
     var negWindow = 0;
 
@@ -471,6 +475,114 @@ abstract final class VoiceIntentClassifier {
   /// ("did I take it"), plans ("I will take it") and half or wrong doses must
   /// not record the dose as taken.
   static bool isClearTaken(String text) => !_doubtAboutTaken.hasMatch(text);
+
+  /// Whole-phrase authorization for hands-free SOS. The classifier still
+  /// recognizes intent; only a clear emergency request can start a countdown.
+  /// Additional words are significant ("help me find my glasses", for example).
+  static const Set<String> _clearSosPhrases = {
+    'sos',
+    'send sos',
+    'send an sos',
+    'send an sos alert',
+    'send a help alert',
+    'send a sos alert',
+    'send an emergency alert',
+    'trigger sos',
+    'activate sos',
+    'can you send sos',
+    'could you send sos',
+    'help',
+    'help me',
+    'somebody help me',
+    'someone help me',
+    'send help',
+    'get help',
+    'call for help',
+    'i need help',
+    'i need urgent help',
+    'i need emergency help',
+    'i need medical help',
+    'i need urgent assistance',
+    'emergency',
+    'it is an emergency',
+    'there is an emergency',
+    'alert my family',
+    'alert my daughter',
+    'alert my son',
+    'alert my caregivers',
+    'alert maria and nikos',
+    'call an ambulance',
+    'call 112',
+    'call 911',
+    'dial 112',
+    'i fell',
+    'i fell down',
+    'i just fell',
+    'i just fell down',
+    'i had a fall',
+    'i slipped and fell',
+    'i fell and can not get up',
+    'i fell and can not stand up',
+    'i fell and hurt my arm',
+    'i have fallen and can not get up',
+    'i can not get up',
+    'i can not stand up',
+    'i am on the floor',
+    'i am stuck on the floor',
+    'i can not move',
+    'i can not walk',
+    'i can not breathe',
+    'i can not breathe well',
+    'i can not breathe and need help',
+    'i am having trouble breathing',
+    'i am choking',
+    'i am choking please help',
+    'i am bleeding',
+    'i am trapped',
+    'my chest hurts',
+    'i am having a heart attack',
+    'i am suffocating',
+    'help me up',
+    'help me i am on the floor',
+  };
+
+  static String _normalizedCommand(String text) => _normalizeText(text)
+      .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
+      .trim()
+      .replaceFirst(RegExp(r'^(?:(?:granpal|please) )+'), '')
+      .replaceFirst(RegExp(r'(?: (?:please|right now|now|immediately))+$'), '');
+
+  static bool isClearSos(String text) =>
+      _clearSosPhrases.contains(_normalizedCommand(text));
+
+  /// Only complete, explicit cancellation commands can stop a pending SOS.
+  static bool isSosCancellation(String text) => const {
+    'cancel',
+    'stop',
+    'stop sos',
+    'cancel sos',
+    'cancel the sos',
+    'cancel the alert',
+    'do not send sos',
+    'do not send the alert',
+    'do not send an alert',
+    'no',
+    'no thank you',
+    'i do not need help',
+    'i am ok',
+    'i am okay',
+    'i am fine',
+  }.contains(_normalizedCommand(text));
+
+  /// A clear answer to the separate question "Do you need emergency help?".
+  static bool confirmsSos(String text) =>
+      isClearSos(text) ||
+      const {
+        'yes',
+        'yes i need help',
+        'yes send sos',
+        'yes send an sos',
+      }.contains(_normalizedCommand(text));
 
   static ({
     String label,

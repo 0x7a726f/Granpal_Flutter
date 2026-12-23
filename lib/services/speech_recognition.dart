@@ -23,7 +23,8 @@ abstract class SpeechRecognitionEngine {
 
   /// Starts listening for an English utterance. Returns `true` if listening
   /// started, or `false` when the microphone / speech recognizer is unavailable
-  /// or permission was denied.
+  /// or permission was denied. Set [allowPartialFallback] to `false` when
+  /// an action requires a genuine final result from the recognizer.
   Future<bool> startListening({
     required SpeechTranscriptCallback onResult,
     VoidCallback? onNoMatch,
@@ -31,6 +32,7 @@ abstract class SpeechRecognitionEngine {
     VoidCallback? onDone,
     Duration listenFor = const Duration(seconds: 12),
     Duration pauseFor = const Duration(seconds: 3),
+    bool allowPartialFallback = true,
   });
 
   /// Stops listening and asks the recognizer to flush a final result.
@@ -63,9 +65,11 @@ class PackageSpeechRecognitionEngine implements SpeechRecognitionEngine {
   bool _finalDelivered = false;
   bool _terminalNotified = false;
   bool _speechDetected = false;
+  bool _allowPartialFallback = true;
   String _latestPartialWords = '';
   Duration _postSpeechPauseFor = const Duration(seconds: 3);
   Timer? _partialFlushTimer;
+  Completer<bool>? _listenReady;
 
   SpeechTranscriptCallback? _onResult;
   VoidCallback? _onNoMatch;
@@ -73,6 +77,8 @@ class PackageSpeechRecognitionEngine implements SpeechRecognitionEngine {
   VoidCallback? _onDone;
 
   void _clearSessionCallbacks() {
+    _reportListenReady(false);
+    _listenReady = null;
     _partialFlushTimer?.cancel();
     _partialFlushTimer = null;
     _sessionActive = false;
@@ -80,6 +86,11 @@ class PackageSpeechRecognitionEngine implements SpeechRecognitionEngine {
     _onNoMatch = null;
     _onError = null;
     _onDone = null;
+  }
+
+  void _reportListenReady(bool ready) {
+    final pending = _listenReady;
+    if (pending != null && !pending.isCompleted) pending.complete(ready);
   }
 
   void _emitNoMatchOnce(int seq) {
@@ -91,46 +102,47 @@ class PackageSpeechRecognitionEngine implements SpeechRecognitionEngine {
     _onNoMatch?.call();
   }
 
+  void _finishWithoutFinal(int seq) {
+    if (_finalDelivered || _terminalNotified) return;
+    if (_allowPartialFallback && _latestPartialWords.isNotEmpty) {
+      _finalDelivered = true;
+      _onResult?.call(_latestPartialWords, isFinal: true);
+    } else {
+      _emitNoMatchOnce(seq);
+    }
+  }
+
   void _handleStatus(String status) {
     final seq = _listenSeq;
     if (!_sessionActive) return;
 
-    if (status == SpeechToText.doneStatus) {
+    if (status == SpeechToText.listeningStatus) {
+      _reportListenReady(true);
+    } else if (status == SpeechToText.doneStatus) {
+      _reportListenReady(false);
       _partialFlushTimer?.cancel();
       _partialFlushTimer = null;
       _sessionActive = false;
       final done = _onDone;
-      if (!_finalDelivered && !_terminalNotified) {
-        if (_latestPartialWords.isNotEmpty) {
-          _finalDelivered = true;
-          _onResult?.call(_latestPartialWords, isFinal: true);
-        } else {
-          _terminalNotified = true;
-          _onNoMatch?.call();
-        }
-      }
+      _finishWithoutFinal(seq);
       if (seq == _listenSeq) {
         done?.call();
       }
     } else if (status == SpeechToText.notListeningStatus &&
         !_finalDelivered &&
         !_terminalNotified) {
+      _reportListenReady(false);
       // On Android, when partial results were received and speech ends without
       // a final onResults callback, speech_to_text emits `notListening` without
       // `done`. Give the platform a brief window to flush a final result, then
-      // promote the last partial result or signal no-match cleanly.
+      // use the configured partial fallback, or signal no-match cleanly.
       _partialFlushTimer?.cancel();
       _partialFlushTimer = Timer(const Duration(milliseconds: 1200), () {
         if (seq != _listenSeq || !_sessionActive) return;
         _sessionActive = false;
         final done = _onDone;
         if (!_finalDelivered && !_terminalNotified) {
-          if (_latestPartialWords.isNotEmpty) {
-            _finalDelivered = true;
-            _onResult?.call(_latestPartialWords, isFinal: true);
-          } else {
-            _emitNoMatchOnce(seq);
-          }
+          _finishWithoutFinal(seq);
           if (seq == _listenSeq) {
             done?.call();
           }
@@ -142,6 +154,7 @@ class PackageSpeechRecognitionEngine implements SpeechRecognitionEngine {
   void _handleError(SpeechRecognitionError error) {
     final seq = _listenSeq;
     if (!_sessionActive || _terminalNotified || _finalDelivered) return;
+    _reportListenReady(false);
     _partialFlushTimer?.cancel();
     _partialFlushTimer = null;
     _terminalNotified = true;
@@ -190,6 +203,10 @@ class PackageSpeechRecognitionEngine implements SpeechRecognitionEngine {
       _initialized = await _speech.initialize(
         onStatus: _handleStatus,
         onError: _handleError,
+        // The package also promotes partial words to final by default.
+        // Disable that promotion so the per-session fallback below is the
+        // only one, and E3 can reliably require a device final result.
+        finalTimeout: Duration.zero,
         options: [SpeechToText.androidNoBluetooth],
       );
       return _initialized;
@@ -207,6 +224,7 @@ class PackageSpeechRecognitionEngine implements SpeechRecognitionEngine {
     VoidCallback? onDone,
     Duration listenFor = const Duration(seconds: 12),
     Duration pauseFor = const Duration(seconds: 3),
+    bool allowPartialFallback = true,
   }) async {
     if (kIsWeb) return false;
 
@@ -234,9 +252,12 @@ class PackageSpeechRecognitionEngine implements SpeechRecognitionEngine {
     _finalDelivered = false;
     _terminalNotified = false;
     _speechDetected = false;
+    _allowPartialFallback = allowPartialFallback;
     _latestPartialWords = '';
     _postSpeechPauseFor = pauseFor;
     _sessionActive = true;
+    final ready = allowPartialFallback ? null : Completer<bool>();
+    _listenReady = ready;
 
     try {
       // In speech_to_text 7.5.0, `pauseFor` starts counting from listen start
@@ -246,6 +267,7 @@ class PackageSpeechRecognitionEngine implements SpeechRecognitionEngine {
       await _speech.listen(
         onResult: (result) {
           if (seq != _listenSeq || !_sessionActive || _finalDelivered) return;
+          _reportListenReady(true); // A result also proves the device listened.
           final words = result.recognizedWords.trim();
           if (words.isNotEmpty) {
             _latestPartialWords = words;
@@ -283,6 +305,17 @@ class PackageSpeechRecognitionEngine implements SpeechRecognitionEngine {
           localeId: _defaultLocaleId,
         ),
       );
+      if (ready != null) {
+        // The plugin's listen() returns void even if Android rejected the
+        // request. Require the device's listening status in strict sessions.
+        if (_speech.isListening) _reportListenReady(true);
+        final listening = await ready.future.timeout(
+          const Duration(seconds: 1),
+          onTimeout: () => false,
+        );
+        if (!listening && seq == _listenSeq) await cancel();
+        return listening && seq == _listenSeq;
+      }
       return true;
     } on Exception {
       if (seq == _listenSeq) _clearSessionCallbacks();
@@ -365,6 +398,7 @@ abstract final class SpeechRecognition {
     bool askPermission = false,
     Duration listenFor = const Duration(seconds: 12),
     Duration pauseFor = const Duration(seconds: 3),
+    bool allowPartialFallback = true,
   }) async {
     final session = ++_sessionSeq;
     _activeOwner = owner;
@@ -424,6 +458,7 @@ abstract final class SpeechRecognition {
         },
         listenFor: listenFor,
         pauseFor: pauseFor,
+        allowPartialFallback: allowPartialFallback,
       );
       if (session != _sessionSeq) {
         if (started) {
